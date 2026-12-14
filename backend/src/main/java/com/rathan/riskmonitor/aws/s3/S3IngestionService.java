@@ -25,9 +25,12 @@ import java.math.BigDecimal;
 import java.nio.charset.StandardCharsets;
 import java.time.Instant;
 import java.util.*;
+import java.lang.management.ManagementFactory;
+import java.util.concurrent.ArrayBlockingQueue;
 import java.util.concurrent.ExecutorService;
-import java.util.concurrent.Executors;
+import java.util.concurrent.ThreadPoolExecutor;
 import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicInteger;
 
 @Service
 public class S3IngestionService {
@@ -39,7 +42,9 @@ public class S3IngestionService {
     private final TransactionService transactionService;
     private final AwsProperties awsProperties;
     private final ObjectMapper objectMapper;
-    private final ExecutorService workerPool;
+    private final ThreadPoolExecutor workerPool;
+    /** Identifies this replica in lease records, e.g. "12@ip-10-40-1-17". */
+    private final String instanceId = ManagementFactory.getRuntimeMXBean().getName();
 
     public S3IngestionService(
             S3Client s3Client,
@@ -56,14 +61,28 @@ public class S3IngestionService {
         this.objectMapper.registerModule(new JavaTimeModule());
         this.objectMapper.configure(DeserializationFeature.FAIL_ON_UNKNOWN_PROPERTIES, false);
 
+        // Bounded queue: a replica only claims as many batches as it can start soon. Claiming more
+        // would let leases expire while queued and hand the same batch to another replica.
         int threads = Math.max(1, awsProperties.getS3().getWorkerThreads());
-        this.workerPool = Executors.newFixedThreadPool(threads);
+        AtomicInteger threadIndex = new AtomicInteger();
+        this.workerPool = new ThreadPoolExecutor(threads, threads, 0L, TimeUnit.MILLISECONDS,
+                new ArrayBlockingQueue<>(threads * 2),
+                runnable -> {
+                    Thread thread = new Thread(runnable, "s3-ingest-" + threadIndex.incrementAndGet());
+                    thread.setDaemon(true);
+                    return thread;
+                });
     }
 
     @PostConstruct
     public void init() {
         if (!awsProperties.getS3().isEnabled()) {
             log.info("S3 ingestion is disabled by configuration.");
+            return;
+        }
+        if (!awsProperties.isAutoCreateResources()) {
+            log.info("Using externally managed bucket {} and table {}", awsProperties.getS3().getBucketName(),
+                    awsProperties.getDynamodb().getTableName());
             return;
         }
 
@@ -115,35 +134,40 @@ public class S3IngestionService {
         String incomingPrefix = awsProperties.getS3().getIncomingPrefix();
 
         try {
-            ListObjectsV2Response response = s3Client.listObjectsV2(ListObjectsV2Request.builder()
-                    .bucket(bucket)
-                    .prefix(incomingPrefix)
-                    .build());
+            String continuationToken = null;
+            do {
+                ListObjectsV2Response response = s3Client.listObjectsV2(ListObjectsV2Request.builder()
+                        .bucket(bucket)
+                        .prefix(incomingPrefix)
+                        .continuationToken(continuationToken)
+                        .build());
 
-            List<S3Object> objects = response.contents();
-            if (objects == null || objects.isEmpty()) {
-                return;
-            }
+                List<S3Object> objects = response.contents();
+                if (objects != null) {
+                    for (S3Object s3Object : objects) {
+                        String key = s3Object.key();
+                        if (key.endsWith("/") || s3Object.size() == 0) {
+                            continue; // Skip directory markers
+                        }
+                        if (workerPool.getQueue().remainingCapacity() == 0) {
+                            log.debug("Worker pool saturated; leaving remaining batches for the next poll or other replicas");
+                            return;
+                        }
 
-            for (S3Object s3Object : objects) {
-                String key = s3Object.key();
-                if (key.endsWith("/") || s3Object.size() == 0) {
-                    continue; // Skip directory markers
+                        String eTag = s3Object.eTag() != null ? s3Object.eTag().replace("\"", "") : "unknown";
+                        String batchKey = key + ":" + eTag;
+                        String workerId = instanceId + "/" + UUID.randomUUID().toString().substring(0, 8);
+
+                        if (!deduplicationService.acquireLease(batchKey, workerId)) {
+                            log.debug("Batch {} lease not acquired, skipping.", batchKey);
+                            continue;
+                        }
+
+                        workerPool.submit(() -> processBatch(key, batchKey));
+                    }
                 }
-
-                String eTag = s3Object.eTag() != null ? s3Object.eTag().replace("\"", "") : "unknown";
-                String batchKey = key + ":" + eTag;
-                String workerId = "worker-" + UUID.randomUUID().toString().substring(0, 8);
-
-                boolean acquired = deduplicationService.acquireLease(batchKey, workerId);
-                if (!acquired) {
-                    log.debug("Batch {} lease not acquired, skipping.", batchKey);
-                    continue;
-                }
-
-                // Submit batch processing to worker pool
-                workerPool.submit(() -> processBatch(key, batchKey));
-            }
+                continuationToken = Boolean.TRUE.equals(response.isTruncated()) ? response.nextContinuationToken() : null;
+            } while (continuationToken != null);
         } catch (Exception e) {
             log.warn("Error during S3 pollAndIngest: {}", e.getMessage());
         }

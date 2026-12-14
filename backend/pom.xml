@@ -104,6 +104,54 @@
         </dependency>
     </dependencies>
 
+    <profiles>
+        <!--
+          Daemonless image build: mvn -Pjib -DskipTests package jib:build -Dimage=<registry>/<repo>:<tag>
+          Registry credentials are read from JIB_REGISTRY_USERNAME / JIB_REGISTRY_PASSWORD so they never
+          appear on a command line (infra/deploy.py sets them from an ECR authorization token).
+        -->
+        <profile>
+            <id>jib</id>
+            <build>
+                <plugins>
+                    <plugin>
+                        <groupId>com.google.cloud.tools</groupId>
+                        <artifactId>jib-maven-plugin</artifactId>
+                        <version>3.5.4</version>
+                        <configuration>
+                            <from>
+                                <image>public.ecr.aws/docker/library/eclipse-temurin:21-jre-alpine</image>
+                                <platforms>
+                                    <platform>
+                                        <architecture>amd64</architecture>
+                                        <os>linux</os>
+                                    </platform>
+                                </platforms>
+                            </from>
+                            <to>
+                                <auth>
+                                    <username>${env.JIB_REGISTRY_USERNAME}</username>
+                                    <password>${env.JIB_REGISTRY_PASSWORD}</password>
+                                </auth>
+                            </to>
+                            <container>
+                                <user>1000:1000</user>
+                                <ports>
+                                    <port>8080</port>
+                                </ports>
+                                <jvmFlags>
+                                    <jvmFlag>-XX:MaxRAMPercentage=75</jvmFlag>
+                                    <jvmFlag>-XX:+ExitOnOutOfMemoryError</jvmFlag>
+                                </jvmFlags>
+                                <creationTime>USE_CURRENT_TIMESTAMP</creationTime>
+                            </container>
+                        </configuration>
+                    </plugin>
+                </plugins>
+            </build>
+        </profile>
+    </profiles>
+
     <build>
         <plugins>
             <plugin>

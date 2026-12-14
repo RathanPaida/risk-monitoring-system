@@ -1,14 +1,25 @@
 server:
   port: ${SERVER_PORT:8080}
+  # Finish in-flight requests on SIGTERM (ECS sends it before stopping a task)
+  shutdown: graceful
+  # Honour X-Forwarded-* from the load balancer for client IPs and redirects
+  forward-headers-strategy: framework
 
 spring:
   application:
     name: riskmonitor
+  lifecycle:
+    timeout-per-shutdown-phase: ${SHUTDOWN_GRACE_PERIOD:20s}
   datasource:
     url: jdbc:postgresql://${DB_HOST:localhost}:${DB_PORT:5433}/${DB_NAME:riskmonitor}
     username: ${DB_USER:postgres}
     password: ${DB_PASSWORD:postgres}
     driver-class-name: org.postgresql.Driver
+    hikari:
+      maximum-pool-size: ${DB_POOL_SIZE:10}
+      minimum-idle: 2
+      connection-timeout: 5000
+      max-lifetime: 1500000
   jpa:
     hibernate:
       ddl-auto: validate
@@ -25,15 +36,43 @@ spring:
 springdoc:
   api-docs:
     path: /v3/api-docs
+    enabled: ${SWAGGER_ENABLED:true}
   swagger-ui:
     path: /swagger-ui.html
     operations-sorter: method
+    enabled: ${SWAGGER_ENABLED:true}
 
 management:
   endpoints:
     web:
       exposure:
         include: health,info,metrics
+  endpoint:
+    health:
+      # /actuator/health/liveness and /actuator/health/readiness for load balancer checks
+      probes:
+        enabled: true
+      show-details: never
+  health:
+    readinessstate:
+      enabled: true
+    livenessstate:
+      enabled: true
+  info:
+    env:
+      enabled: true
+
+info:
+  app:
+    name: riskmonitor
+    version: '@project.version@'
+
+app:
+  security:
+    # Injected from Secrets Manager in AWS; replace the demo passwords seeded by V3
+    analyst-password: ${APP_ANALYST_PASSWORD:}
+    manager-password: ${APP_MANAGER_PASSWORD:}
+    require-custom-passwords: ${APP_REQUIRE_CUSTOM_PASSWORDS:false}
 
 # Fraud Rule Engine Configuration
 rules:
@@ -56,8 +95,10 @@ rules:
 aws:
   region: ${AWS_REGION:us-east-1}
   endpoint: ${AWS_ENDPOINT:}
-  access-key-id: ${AWS_ACCESS_KEY_ID:test}
-  secret-access-key: ${AWS_SECRET_ACCESS_KEY:test}
+  # Leave unset in AWS: the SDK default chain then uses the ECS task role
+  access-key-id: ${AWS_ACCESS_KEY_ID:}
+  secret-access-key: ${AWS_SECRET_ACCESS_KEY:}
+  auto-create-resources: ${AWS_AUTO_CREATE_RESOURCES:true}
   s3:
     enabled: ${AWS_S3_ENABLED:true}
     bucket-name: ${AWS_S3_BUCKET:risk-monitoring-bucket}
@@ -70,6 +111,7 @@ aws:
     enabled: ${AWS_DYNAMODB_ENABLED:true}
     table-name: ${AWS_DYNAMODB_TABLE:ingestion_jobs}
     lease-duration-seconds: ${AWS_DYNAMODB_LEASE_DURATION:300}
+    record-ttl-days: ${AWS_DYNAMODB_RECORD_TTL_DAYS:30}
 
 # Online Isolation Forest scoring (model exported by ml/export_model.py)
 ml:

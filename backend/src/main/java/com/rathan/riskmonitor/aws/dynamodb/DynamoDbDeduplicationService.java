@@ -14,6 +14,9 @@ import java.util.Map;
 @Service
 public class DynamoDbDeduplicationService {
 
+    /** Finished records carry this TTL attribute so the table does not grow without bound. */
+    public static final String TTL_ATTRIBUTE = "expires_at";
+
     private static final Logger log = LoggerFactory.getLogger(DynamoDbDeduplicationService.class);
 
     private final DynamoDbClient dynamoDbClient;
@@ -49,12 +52,33 @@ public class DynamoDbDeduplicationService {
                         .billingMode(BillingMode.PAY_PER_REQUEST)
                         .build());
                 log.info("DynamoDB table {} created successfully.", tableName);
+                enableTtl(tableName);
             } catch (Exception ex) {
                 log.warn("Could not create DynamoDB table {}: {}", tableName, ex.getMessage());
             }
         } catch (Exception e) {
             log.warn("Could not check DynamoDB table {}: {}", tableName, e.getMessage());
         }
+    }
+
+    private void enableTtl(String tableName) {
+        try {
+            dynamoDbClient.updateTimeToLive(UpdateTimeToLiveRequest.builder()
+                    .tableName(tableName)
+                    .timeToLiveSpecification(TimeToLiveSpecification.builder()
+                            .attributeName(TTL_ATTRIBUTE)
+                            .enabled(true)
+                            .build())
+                    .build());
+        } catch (Exception e) {
+            log.warn("Could not enable TTL on {}: {}", tableName, e.getMessage());
+        }
+    }
+
+    /** Epoch seconds after which DynamoDB may delete a finished job record. */
+    private String expiryEpochSeconds() {
+        long ttlSeconds = Math.max(1, awsProperties.getDynamodb().getRecordTtlDays()) * 86_400L;
+        return String.valueOf(Instant.now().getEpochSecond() + ttlSeconds);
     }
 
     public boolean acquireLease(String batchKey, String workerId) {
@@ -137,17 +161,19 @@ public class DynamoDbDeduplicationService {
             expressionNames.put("#rec", "records_processed");
             expressionNames.put("#alt", "alerts_generated");
             expressionNames.put("#updated", "updated_at");
+            expressionNames.put("#ttl", TTL_ATTRIBUTE);
 
             Map<String, AttributeValue> expressionValues = new HashMap<>();
             expressionValues.put(":done", AttributeValue.fromS("DONE"));
             expressionValues.put(":rec_cnt", AttributeValue.fromN(String.valueOf(recordCount)));
             expressionValues.put(":alt_cnt", AttributeValue.fromN(String.valueOf(alertCount)));
             expressionValues.put(":now_str", AttributeValue.fromS(Instant.now().toString()));
+            expressionValues.put(":ttl", AttributeValue.fromN(expiryEpochSeconds()));
 
             dynamoDbClient.updateItem(UpdateItemRequest.builder()
                     .tableName(tableName)
                     .key(Map.of("batch_key", AttributeValue.fromS(batchKey)))
-                    .updateExpression("SET #status = :done, #rec = :rec_cnt, #alt = :alt_cnt, #updated = :now_str")
+                    .updateExpression("SET #status = :done, #rec = :rec_cnt, #alt = :alt_cnt, #updated = :now_str, #ttl = :ttl")
                     .expressionAttributeNames(expressionNames)
                     .expressionAttributeValues(expressionValues)
                     .build());
@@ -169,16 +195,18 @@ public class DynamoDbDeduplicationService {
             expressionNames.put("#status", "status");
             expressionNames.put("#err", "error_message");
             expressionNames.put("#updated", "updated_at");
+            expressionNames.put("#ttl", TTL_ATTRIBUTE);
 
             Map<String, AttributeValue> expressionValues = new HashMap<>();
             expressionValues.put(":failed", AttributeValue.fromS("FAILED"));
             expressionValues.put(":err_msg", AttributeValue.fromS(errorMessage != null ? errorMessage : "Unknown error"));
             expressionValues.put(":now_str", AttributeValue.fromS(Instant.now().toString()));
+            expressionValues.put(":ttl", AttributeValue.fromN(expiryEpochSeconds()));
 
             dynamoDbClient.updateItem(UpdateItemRequest.builder()
                     .tableName(tableName)
                     .key(Map.of("batch_key", AttributeValue.fromS(batchKey)))
-                    .updateExpression("SET #status = :failed, #err = :err_msg, #updated = :now_str")
+                    .updateExpression("SET #status = :failed, #err = :err_msg, #updated = :now_str, #ttl = :ttl")
                     .expressionAttributeNames(expressionNames)
                     .expressionAttributeValues(expressionValues)
                     .build());
