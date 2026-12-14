@@ -1,0 +1,16 @@
+{
+  "description": "POST /api/admin/replay over the full synthetic dataset on a cloned local database (PostgreSQL 18, JDK 25, single run each)",
+  "model_version": "iforest-20261214-62bcd14c8f3b",
+  "transactions": 105000,
+  "rules_only": {
+    "alerts_generated": 4019,
+    "execution_time_ms": 1531
+  },
+  "rules_plus_isolation_forest": {
+    "alerts_generated": 5457,
+    "isolation_forest_alerts": 1438,
+    "execution_time_ms": 2314
+  },
+  "sklearn_reference_anomalies": 1438,
+  "parity_note": "Java replay flagged exactly the 1,438 transactions that scikit-learn's decision_function < 0 flags on the same features"
+}

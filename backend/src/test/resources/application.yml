@@ -41,3 +41,8 @@ aws:
   dynamodb:
     enabled: false
     table-name: test-ingestion-jobs
+
+ml:
+  enabled: true
+  model:
+    refresh-interval-ms: 3600000

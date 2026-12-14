@@ -29,20 +29,35 @@ public class RuleEngine {
         return rules;
     }
 
-    @Transactional
-    public List<Alert> processTransaction(Transaction transaction) {
+    /**
+     * Evaluates every detector against the account's history. Call this before the transaction
+     * is persisted so the history excludes it, which is the same view bulk replay and the ML
+     * training pipeline use; otherwise online and replayed results would drift apart.
+     */
+    public List<RuleHit> evaluate(Transaction transaction) {
         Customer customer = transaction.getAccount() != null ? transaction.getAccount().getCustomer() : null;
         RuleContext context = new DefaultRuleContext(transactionRepository, customer);
 
-        List<Alert> generatedAlerts = new ArrayList<>();
+        List<RuleHit> hits = new ArrayList<>();
         for (Rule rule : rules) {
-            Optional<RuleHit> hitOpt = rule.evaluate(transaction, context);
-            if (hitOpt.isPresent()) {
-                RuleHit hit = hitOpt.get();
-                Alert alert = alertService.createAlert(transaction, hit.getRuleName(), hit.getSeverity(), hit.getReason());
-                generatedAlerts.add(alert);
-            }
+            Optional<RuleHit> hit = rule.evaluate(transaction, context);
+            hit.ifPresent(hits::add);
         }
-        return generatedAlerts;
+        return hits;
+    }
+
+    /** Persists one OPEN alert (and its audit entry) per hit for an already-saved transaction. */
+    @Transactional
+    public List<Alert> raiseAlerts(Transaction persistedTransaction, List<RuleHit> hits) {
+        List<Alert> alerts = new ArrayList<>(hits.size());
+        for (RuleHit hit : hits) {
+            alerts.add(alertService.createAlert(persistedTransaction, hit.getRuleName(), hit.getSeverity(), hit.getReason()));
+        }
+        return alerts;
+    }
+
+    @Transactional
+    public List<Alert> processTransaction(Transaction transaction) {
+        return raiseAlerts(transaction, evaluate(transaction));
     }
 }

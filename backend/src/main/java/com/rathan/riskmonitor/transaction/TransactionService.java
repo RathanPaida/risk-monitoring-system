@@ -101,6 +101,12 @@ public class TransactionService {
     }
 
     private Optional<TransactionResponse> ingestIfAbsent(TransactionRequest request) {
+        // Cheap primary-key probe so redelivered batches skip scoring; the ON CONFLICT insert
+        // below remains the authoritative guard against concurrent writers.
+        if (request.getId() != null && transactionRepository.existsById(request.getId())) {
+            return Optional.empty();
+        }
+
         Account account = accountRepository.findById(request.getAccountId())
                 .orElseThrow(() -> new ResourceNotFoundException("Account not found with id: " + request.getAccountId()));
         Merchant merchant = merchantRepository.findById(request.getMerchantId())
@@ -119,6 +125,9 @@ public class TransactionService {
         txn.setChannel(request.getChannel());
         txn.setCreatedAt(Instant.now());
 
+        // Detect against history that excludes this transaction (same view as replay and training)
+        List<RuleHit> hits = ruleEngine.evaluate(txn);
+
         Transaction saved;
         if (request.getId() != null) {
             if (!insertIfAbsent(request.getId(), txn)) {
@@ -130,7 +139,7 @@ public class TransactionService {
             saved = transactionRepository.save(txn);
         }
 
-        List<Alert> alerts = ruleEngine.processTransaction(saved);
+        List<Alert> alerts = ruleEngine.raiseAlerts(saved, hits);
         return Optional.of(mapToResponse(saved, alerts));
     }
 

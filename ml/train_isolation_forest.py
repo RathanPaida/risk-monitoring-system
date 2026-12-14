@@ -20,6 +20,7 @@ from ml.features import extract_features, FEATURE_COLUMNS
 def train_model(
     data_dir: str = "data",
     model_output_path: str = "ml/isolation_forest.joblib",
+    export_path: str = "ml/isolation_forest.json.gz",
     train_ratio: float = 0.77, # ~70 days out of 90 days
     random_state: int = 42,
     contamination: float = 0.015
@@ -74,12 +75,22 @@ def train_model(
     joblib.dump(model, out_path)
     print(f"Saved trained Isolation Forest model to '{model_output_path}'.")
 
+    # Portable copy served natively by the Java service (see ml/export_model.py)
+    model_version = None
+    if export_path:
+        from ml.export_model import export_model, write_document
+        doc = export_model(model, feature_cols)
+        write_document(doc, export_path)
+        model_version = doc["model_version"]
+        print(f"Exported serving model {model_version} to '{export_path}'.")
+
     return {
         "model": model,
         "split_time": split_time,
         "test_txn_ids": df_txns.loc[test_mask, "id"].values,
         "X_test": X_test,
-        "feature_cols": feature_cols
+        "feature_cols": feature_cols,
+        "model_version": model_version
     }
 
 if __name__ == "__main__":

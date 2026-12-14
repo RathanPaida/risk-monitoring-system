@@ -66,3 +66,13 @@ aws:
     enabled: ${AWS_DYNAMODB_ENABLED:true}
     table-name: ${AWS_DYNAMODB_TABLE:ingestion_jobs}
     lease-duration-seconds: ${AWS_DYNAMODB_LEASE_DURATION:300}
+
+# Online Isolation Forest scoring (model exported by ml/export_model.py)
+ml:
+  enabled: ${ML_ENABLED:true}
+  decision-threshold: ${ML_DECISION_THRESHOLD:0.0}
+  high-severity-decision: ${ML_HIGH_SEVERITY_DECISION:-0.04}
+  model:
+    classpath-location: ml/isolation_forest.json.gz
+    s3-key: ${ML_MODEL_S3_KEY:models/isolation_forest.json.gz}
+    refresh-interval-ms: ${ML_MODEL_REFRESH_MS:60000}

@@ -46,6 +46,8 @@ wheels/
 htmlcov/
 *.joblib
 *.pkl
+# Local model export (the serving copy lives in backend/src/main/resources/ml/)
+ml/isolation_forest.json.gz
 
 # PostgreSQL cluster
 pgdata/

@@ -1,0 +1,11 @@
+{
+  "model_version" : "iforest-20261214-62bcd14c8f3b",
+  "trees" : 100,
+  "jvm" : "25.0.3",
+  "cpu_threads" : 20,
+  "single_thread_p50_us" : 3.6,
+  "single_thread_p99_us" : 6.6,
+  "single_thread_mean_us" : 3.7800715,
+  "multi_thread_predictions_per_sec" : 2538456,
+  "checksum" : 969262.5334295183
+}
