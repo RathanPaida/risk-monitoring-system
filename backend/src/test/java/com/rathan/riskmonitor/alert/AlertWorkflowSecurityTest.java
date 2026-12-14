@@ -90,6 +90,16 @@ class AlertWorkflowSecurityTest {
                 .andExpect(jsonPath("$.status").value("IN_REVIEW"))
                 .andExpect(jsonPath("$.assignedToUsername").value("analyst1"));
 
+        // Regression: with open-in-view disabled (as in production) an assigned alert used to fail
+        // with LazyInitializationException when mapped outside the transaction
+        mockMvc.perform(get("/api/alerts/" + testAlertId).with(httpBasic("manager1", "Manager123!")))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.assignedToUsername").value("analyst1"));
+        mockMvc.perform(get("/api/alerts?status=IN_REVIEW&size=200").with(httpBasic("manager1", "Manager123!")))
+                .andExpect(status().isOk());
+        mockMvc.perform(get("/api/alerts/feed?status=IN_REVIEW&limit=200").with(httpBasic("analyst1", "Analyst123!")))
+                .andExpect(status().isOk());
+
         // 2. Illegal transition: Trying to claim an alert that is already IN_REVIEW returns 409 Conflict
         mockMvc.perform(post("/api/alerts/" + testAlertId + "/claim")
                 .with(httpBasic("analyst1", "Analyst123!")))

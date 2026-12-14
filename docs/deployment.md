@@ -2,9 +2,31 @@
 
 The whole environment is defined in CloudFormation (`infra/cloudformation/`) and driven by
 `infra/deploy.py`, which needs only Python with boto3 plus Maven and JDK 21. Images are built
-with Jib, so Docker and the AWS CLI are not required.
+with Jib, so Docker and the AWS CLI are not required. New to AWS? Start with
+[aws-account-setup.md](aws-account-setup.md).
 
-## 1. Topology
+## 0. Choose a tier
+
+| | `free` (default) | `production` |
+|---|---|---|
+| Template | `app-free.yaml` | `app.yaml` |
+| Compute | 1 × EC2 `t3.micro` ECS container instance (standard CPU credits) | 2-6 Fargate tasks across two AZs, CPU auto scaling |
+| Entry point | CloudFront → instance (Elastic IP); the app enforces CloudFront's secret header | CloudFront → Application Load Balancer, which enforces the header (and so does the app) |
+| Database | RDS `db.t4g.micro`, 1-day backups | RDS `db.t4g.micro` (Multi-AZ optional), 7-day backups |
+| Secrets | SSM Parameter Store (free) | Secrets Manager with RDS-managed credentials |
+| Deployments | Stop-then-start (a minute or two of downtime) | Rolling, zero downtime, circuit-breaker rollback |
+| Approx. cost | ~USD 28/month of Free plan credits (~USD 8 paused) | ~USD 85/month |
+
+```bash
+python infra/deploy.py up                     # free tier
+python infra/deploy.py up --tier production   # highly available tier
+```
+
+A stack never switches tiers in place: `destroy` it first. The rest of this document describes
+the production tier; the free tier keeps the same building blocks (ECS, RDS, S3, DynamoDB,
+CloudFront, alarms) on a single instance and adds `pause`/`resume` (section 6).
+
+## 1. Topology (production tier)
 
 ```mermaid
 flowchart TB
@@ -88,12 +110,10 @@ long-lived environments, `--alarm-email you@example.com` for alarm notifications
 Passwords are generated per environment:
 
 ```bash
-python - <<'EOF'
-import boto3
-sm = boto3.client("secretsmanager")
-for user in ("analyst", "manager"):
-    print(user, sm.get_secret_value(SecretId=f"riskmonitor/app/{user}-password")["SecretString"])
-EOF
+# Free tier: SSM Parameter Store
+python -c "import boto3; s=boto3.client('ssm'); [print(u, s.get_parameter(Name=f'/riskmonitor/{u}-password', WithDecryption=True)['Parameter']['Value']) for u in ('analyst','manager')]"
+# Production tier: Secrets Manager
+python -c "import boto3; s=boto3.client('secretsmanager'); [print(u, s.get_secret_value(SecretId=f'riskmonitor/app/{u}-password')['SecretString']) for u in ('analyst','manager')]"
 ```
 
 Use them in Swagger UI at the `SwaggerUrl` output (`deploy.py outputs`). To rotate a password,
@@ -132,20 +152,28 @@ change the secret value and force a new deployment; the service re-hashes it at 
 - **Releases and rollbacks:** each image tag is immutable; redeploying an older tag
   (`deploy.py deploy --image-uri <older>`) is a rollback.
 
-## 6. Approximate monthly cost (us-east-1, on-demand, default settings)
+## 6. Approximate monthly cost (us-east-1, on-demand)
 
-| Item | Estimate |
-|---|---|
-| 2 Fargate tasks (0.5 vCPU, 1 GB) | ~$36 |
-| Application Load Balancer | ~$17 |
-| RDS db.t4g.micro + 20 GB gp3 (single-AZ) | ~$14 |
-| Public IPv4 addresses (ALB + tasks) | ~$15 |
-| Secrets Manager (4 secrets), alarms, logs, S3, DynamoDB, CloudFront | ~$3 |
-| **Total** | **~$85** |
+| Item | Free tier | Production tier |
+|---|---|---|
+| Compute | t3.micro ~$7.6 + 30 GB gp3 ~$2.4 | 2 Fargate tasks (0.5 vCPU, 1 GB) ~$36 |
+| Load balancer | none | ~$17 |
+| RDS db.t4g.micro + 20 GB storage | ~$14 | ~$14 |
+| Public IPv4 addresses | 1 Elastic IP ~$3.7 | ALB + tasks ~$15 |
+| Secrets | SSM Parameter Store, free | Secrets Manager ~$1.6 |
+| S3 polling, ECR, DynamoDB, logs, alarms, CloudFront | < $0.5 (60 s polling, free allowances) | ~$2 |
+| **Total** | **~$28** | **~$85** |
 
-These are estimates from public on-demand prices; confirm them with the AWS Pricing Calculator.
-`--desired-count 1` saves about $22/month. Deleting the environment stops all charges except the
-final database snapshot.
+These are estimates from public on-demand prices; confirm them with the AWS Pricing Calculator
+or the Free plan widget in the console.
+
+**Pausing the free tier:** `python infra/deploy.py pause` scales the service to zero and stops
+the instance and database, leaving only storage and the Elastic IP billed (about $8/month).
+`python infra/deploy.py resume` brings everything back in 5-10 minutes. RDS restarts a stopped
+database by itself after 7 days, so pause again if needed.
+
+Deleting the environment stops all charges. For the free tier, `destroy` also deletes the final
+database snapshot unless you pass `--keep-snapshots`.
 
 ## 7. Tear down
 
@@ -158,6 +186,10 @@ python infra/deploy.py destroy --yes --delete-snapshots  # removes it too
 secrets so the same environment name can be redeployed immediately.
 
 ## 8. Known trade-offs
+
+- The free tier has no redundancy: one instance in one AZ, with EC2 auto-recovery on hardware
+  failure and ECS restarts on container failure. Deployments stop the old task before starting
+  the new one. Use the production tier when availability matters.
 
 - Tasks run in public subnets to avoid NAT gateway cost; they are not reachable except from the
   ALB. Moving them to private subnets means adding a NAT gateway or interface endpoints (ECR,

@@ -40,9 +40,7 @@ public class AlertController {
             throw new BadRequestException("page must be >= 0 and size between 1 and " + AlertService.MAX_PAGE_SIZE);
         }
         Pageable pageable = PageRequest.of(page, size, Sort.by(Sort.Direction.DESC, "createdAt").and(Sort.by(Sort.Direction.DESC, "id")));
-        Page<AlertDto> alerts = alertService.listAlerts(status, severity, userDetails.getUsername(), pageable)
-                .map(AlertDto::new);
-        return ResponseEntity.ok(alerts);
+        return ResponseEntity.ok(alertService.listAlerts(status, severity, userDetails.getUsername(), pageable));
     }
 
     @GetMapping("/feed")
@@ -57,17 +55,14 @@ public class AlertController {
             @RequestParam(defaultValue = "50") int limit,
             @AuthenticationPrincipal UserDetails userDetails
     ) {
-        CursorPage<Alert> page = alertService.feed(status, severity, userDetails.getUsername(), cursor, limit);
-        return ResponseEntity.ok(new CursorPage<>(
-                page.items().stream().map(AlertDto::new).toList(), page.nextCursor(), page.hasMore()));
+        return ResponseEntity.ok(alertService.feed(status, severity, userDetails.getUsername(), cursor, limit));
     }
 
     @GetMapping("/{id}")
     @PreAuthorize("hasAnyRole('ANALYST', 'MANAGER')")
     @Operation(summary = "Get alert details by ID")
     public ResponseEntity<AlertDto> getAlert(@PathVariable Long id) {
-        Alert alert = alertService.getAlert(id);
-        return ResponseEntity.ok(new AlertDto(alert));
+        return ResponseEntity.ok(alertService.getAlert(id));
     }
 
     @PostMapping("/{id}/claim")
@@ -77,8 +72,7 @@ public class AlertController {
             @PathVariable Long id,
             @AuthenticationPrincipal UserDetails userDetails
     ) {
-        Alert updated = alertService.claimAlert(id, userDetails.getUsername());
-        return ResponseEntity.ok(new AlertDto(updated));
+        return ResponseEntity.ok(alertService.claimAlert(id, userDetails.getUsername()));
     }
 
     @PostMapping("/{id}/escalate")
@@ -89,8 +83,7 @@ public class AlertController {
             @Valid @RequestBody EscalateRequest request,
             @AuthenticationPrincipal UserDetails userDetails
     ) {
-        Alert updated = alertService.escalateAlert(id, userDetails.getUsername(), request.getReason());
-        return ResponseEntity.ok(new AlertDto(updated));
+        return ResponseEntity.ok(alertService.escalateAlert(id, userDetails.getUsername(), request.getReason()));
     }
 
     @PostMapping("/{id}/close")
@@ -101,7 +94,6 @@ public class AlertController {
             @Valid @RequestBody CloseRequest request,
             @AuthenticationPrincipal UserDetails userDetails
     ) {
-        Alert updated = alertService.closeAlert(id, userDetails.getUsername(), request.getOutcome(), request.getComment());
-        return ResponseEntity.ok(new AlertDto(updated));
+        return ResponseEntity.ok(alertService.closeAlert(id, userDetails.getUsername(), request.getOutcome(), request.getComment()));
     }
 }

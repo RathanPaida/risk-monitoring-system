@@ -12,6 +12,8 @@ spring:
   jpa:
     hibernate:
       ddl-auto: validate
+    # Same as production, so tests catch lazy loading outside a transaction
+    open-in-view: false
     show-sql: false
   flyway:
     enabled: true

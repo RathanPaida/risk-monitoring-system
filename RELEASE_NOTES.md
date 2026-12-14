@@ -23,6 +23,11 @@ detection from offline evaluation into online, per-transaction predictions on ev
 - **AWS infrastructure:** CloudFormation for VPC, CloudFront, ALB, ECS Fargate with auto
   scaling, RDS, S3, DynamoDB, Secrets Manager and CloudWatch alarms; `infra/deploy.py` for
   build, deploy, smoke test and teardown; a GitHub OIDC deploy workflow.
+- **Free-tier deployment:** `app-free.yaml` runs the same service on one `t3.micro` ECS host
+  behind CloudFront with SSM secrets (~USD 28/month, within Free plan credits) and adds
+  `pause`/`resume`; the Fargate/ALB stack remains available as `--tier production`.
+- **Fix:** alert endpoints failed with `LazyInitializationException` for assigned alerts when
+  open-in-view was disabled (the production setting); DTOs are now built inside the transaction.
 - **Platform:** Spring Boot 3.5.16, Java 21, AWS SDK 2.60, Flyway 11.
 
 ### Upgrade notes

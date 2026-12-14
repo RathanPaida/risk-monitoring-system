@@ -139,10 +139,10 @@
                                 <ports>
                                     <port>8080</port>
                                 </ports>
-                                <jvmFlags>
-                                    <jvmFlag>-XX:MaxRAMPercentage=75</jvmFlag>
-                                    <jvmFlag>-XX:+ExitOnOutOfMemoryError</jvmFlag>
-                                </jvmFlags>
+                                <!-- Defaults via JAVA_TOOL_OPTIONS (not entrypoint flags) so a task definition can override them -->
+                                <environment>
+                                    <JAVA_TOOL_OPTIONS>-XX:MaxRAMPercentage=75 -XX:+ExitOnOutOfMemoryError</JAVA_TOOL_OPTIONS>
+                                </environment>
                                 <creationTime>USE_CURRENT_TIMESTAMP</creationTime>
                             </container>
                         </configuration>

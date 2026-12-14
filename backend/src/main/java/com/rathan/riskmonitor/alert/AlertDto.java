@@ -20,8 +20,8 @@ public class AlertDto {
         this.id = alert.getId();
         this.txnId = alert.getTxnId();
         this.ruleName = alert.getRuleName();
-        this.severity = alert.getSeverity().name();
-        this.status = alert.getStatus().name();
+        this.severity = alert.getSeverity() != null ? alert.getSeverity().name() : null;
+        this.status = alert.getStatus() != null ? alert.getStatus().name() : null;
         this.assignedToUsername = alert.getAssignedTo() != null ? alert.getAssignedTo().getUsername() : null;
         this.reason = alert.getReason();
         this.createdAt = alert.getCreatedAt();

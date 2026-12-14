@@ -34,3 +34,5 @@
 | RMS-030 | Production Hardening (IAM Role Credentials, Secrets, Request Tracing, JSON Logs) | Phase 9 (Production) | Backend / Security | Done |
 | RMS-031 | CloudFormation: VPC, CloudFront, ALB, ECS Fargate, RDS, S3, DynamoDB, Alarms | Phase 9 (Production) | Cloud / DevOps | Done |
 | RMS-032 | Deployment Tool, End-to-End Smoke Test & GitHub OIDC Deploy Workflow | Phase 9 (Production) | DevOps / QA | Done |
+| RMS-033 | Fix Lazy Loading of Assigned Alerts with Open-in-View Disabled | Phase 9 (Production) | Backend Dev | Done |
+| RMS-034 | Free-Tier Deployment (EC2-backed ECS, SSM Secrets, Pause/Resume) & Account Setup Guide | Phase 9 (Production) | Cloud / DevOps | Done |
