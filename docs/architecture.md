@@ -116,14 +116,14 @@ flowchart TD
   - $ESCALATED \rightarrow CLOSED\_CONFIRMED \mid CLOSED\_FALSE\_POSITIVE$ (Manager only)
 
 ### 3.2 Database Layer & Immutability Trigger
-- **Schema Management:** Automated Flyway migrations (`V1__schema.sql`, `V2__audit_immutable.sql`, `V3__seed_users.sql`).
+- **Schema Management:** Automated Flyway migrations (`V1__schema.sql` through `V6__alert_feed_keyset_indexes.sql`), plus an optional repeatable `db/demo` migration that seeds reference data into a fresh database. Indexes on live tables are built `CONCURRENTLY`, with Flyway's session-level advisory lock so the build is not blocked by Flyway's own lock transaction.
 - **Immutable Audit Trail:** PostgreSQL trigger `audit_log_immutable_trigger` executes `BEFORE UPDATE OR DELETE ON audit_log` and raises an uncatchable SQL `RAISE EXCEPTION`, guaranteeing regulatory immutability against both application errors and DBA tampering.
 
 ### 3.3 AWS S3 Scheduled Ingestion & Worker Pool
 - **Scheduled Poller:** An `@Scheduled` background worker checks the configured S3 bucket prefix (`incoming/`) at configurable poll intervals (`aws.s3.poll-rate-ms`).
-- **Fixed-Size Worker Pool:** An `ExecutorService` thread pool (default 4 threads) concurrently processes files. Per-task error handling ensures a corrupted batch file does not block other workers or crash the service.
+- **Bounded Worker Pool:** A fixed thread pool (default 4 threads) with a bounded queue (2x threads) processes files concurrently. The poller stops claiming leases when the queue is full, so a replica never holds leases it cannot start before they expire; the remaining files go to the next poll or other replicas. Listing follows continuation tokens past 1,000 keys. Per-task error handling ensures a corrupted batch file does not block other workers or crash the service.
 - **Graceful Shutdown:** Implements `@PreDestroy` with timeout-bounded termination awaiting in-flight tasks.
-- **Idempotent Ingestion:** Employs batch insertion with conflict resolution: `INSERT INTO transactions ... ON CONFLICT (id) DO NOTHING`.
+- **Idempotent Ingestion:** Rows carrying a client id are inserted with `INSERT INTO transactions ... ON CONFLICT (id) DO NOTHING` (preceded by a cheap primary-key probe), so redelivered batches skip duplicates without aborting the surrounding PostgreSQL transaction.
 - **File Lifecycle Management:** Upon successful batch processing, files are copied to `processed/` and deleted from `incoming/`. On error, files are moved to `failed/` for DLQ triage.
 
 ### 3.4 DynamoDB Conditional Write Deduplication
@@ -131,9 +131,27 @@ flowchart TD
 - **Conditional Lease Acquisition:** Workers issue a `PutItem` with `ConditionExpression: attribute_not_exists(batch_key)` and status `IN_PROGRESS` with lease expiration timestamp (`lease_expiry`).
 - **Collision Avoidance:** If another worker holds the lease, DynamoDB returns `ConditionalCheckFailedException`, causing the worker to safely skip the file.
 - **Crashed Worker Recovery:** Expired leases are atomically reclaimed using conditional update `attribute_exists(batch_key) AND #status = :in_prog AND #lease_expiry < :now`.
-- **Terminal States:** On success, status transitions to `DONE` with record and alert counts. On failure, status transitions to `FAILED` with the error trace.
+- **Terminal States:** On success, status transitions to `DONE` with record and alert counts. On failure, status transitions to `FAILED` with the error trace. Both set an `expires_at` attribute so DynamoDB TTL removes job records after 30 days.
 
 ### 3.5 Model & Reports Storage in S3
-- **Model Versioning:** `upload_to_s3.py` uploads the trained Isolation Forest binary to `s3://<bucket>/models/<timestamp>_isolation_forest.joblib` and `models/isolation_forest.joblib`.
+- **Model Versioning:** `upload_to_s3.py` uploads the trained Isolation Forest binary (`models/<timestamp>_isolation_forest.joblib`) and the portable serving model, first to the immutable `models/isolation_forest/<version>.json.gz` and then to the watched key `models/isolation_forest.json.gz`.
 - **Report Archival:** Evaluation summaries and plots are archived under `s3://<bucket>/reports/`.
 - **Management Endpoint:** `GET /api/reports` is restricted to `ROLE_MANAGER` and returns all available cloud and local audit artifacts.
+
+### 3.6 Online Anomaly Scoring (`com.rathan.riskmonitor.ml`)
+- **`IsolationForestModel`:** immutable Java scorer for the exported forest (structure-of-arrays trees, O(trees × depth) per prediction), equal to scikit-learn within 1e-12.
+- **`TransactionFeatureExtractor`:** the online twin of `ml/features.py`, reading account history through `RuleContext` so live ingestion and bulk replay share it.
+- **`IsolationForestRule`:** plugs the model into the rule engine as a fifth detector with HIGH/MEDIUM severity by decision margin, an explanation of the driving features, and Micrometer timing.
+- **`ModelRegistry`:** polls the S3 model key by ETag, validates new models (feature contract and canary score) and swaps them atomically; the model bundled in the image is the fallback. Details: [ml-serving.md](ml-serving.md).
+
+### 3.7 Alert Feed (Keyset Pagination)
+- `GET /api/alerts/feed` returns pages ordered by `(created_at DESC, id DESC)` with an opaque cursor. Each page is one range scan on `idx_alerts_feed` / `idx_alerts_status_feed` using the row-value predicate `(created_at, id) < (:t, :id)`, so cost is independent of depth.
+
+### 3.8 Cross-Cutting Production Concerns
+- **Request tracing:** `RequestIdFilter` accepts or generates `X-Request-Id`, puts it in the logging MDC, echoes it in the response and includes it in every error body.
+- **Credentials:** AWS access uses the SDK default chain (the ECS task role); login passwords are injected from Secrets Manager and applied by `UserCredentialsBootstrap`, and the `prod` profile refuses to start without them.
+- **Resilience:** SDK standard retries with backoff and jitter, per-call timeouts, graceful shutdown, liveness/readiness probes.
+
+## 4. Deployment
+
+The production topology (CloudFront → ALB → ECS Fargate across two AZs, RDS in isolated subnets, S3/DynamoDB via gateway endpoints) is described in [deployment.md](deployment.md) and defined in `infra/cloudformation/`.

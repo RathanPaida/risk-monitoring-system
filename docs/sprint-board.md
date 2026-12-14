@@ -27,3 +27,10 @@
 | RMS-023 | DynamoDB Conditional Write Distributed Deduplication | Phase 8 (AWS) | Cloud / Backend | Done |
 | RMS-024 | Cloud Model & Report Storage with Manager API | Phase 8 (AWS) | ML / Backend | Done |
 | RMS-025 | Concurrency Tests, CI Validation & v2.0-aws Tag | Phase 8 (AWS) | QA / DevOps | Done |
+| RMS-026 | Spring Boot 3.5 / Java 21 Upgrade & Exactly-Once Batch Ingestion | Phase 9 (Production) | Backend Dev | Done |
+| RMS-027 | Native JVM Isolation Forest Inference with sklearn Parity Tests | Phase 9 (Production) | ML / Backend | Done |
+| RMS-028 | Versioned S3 Model Registry with Fleet-Wide Hot Swap | Phase 9 (Production) | ML / Cloud | Done |
+| RMS-029 | Keyset-Paginated Alert Feed & Composite Indexes | Phase 9 (Production) | Backend / DB | Done |
+| RMS-030 | Production Hardening (IAM Role Credentials, Secrets, Request Tracing, JSON Logs) | Phase 9 (Production) | Backend / Security | Done |
+| RMS-031 | CloudFormation: VPC, CloudFront, ALB, ECS Fargate, RDS, S3, DynamoDB, Alarms | Phase 9 (Production) | Cloud / DevOps | Done |
+| RMS-032 | Deployment Tool, End-to-End Smoke Test & GitHub OIDC Deploy Workflow | Phase 9 (Production) | DevOps / QA | Done |

@@ -262,3 +262,69 @@ To execute and verify these benchmarks without altering production business logi
 5. `backend/src/test/java/com/rathan/riskmonitor/perf/IngestionPerformanceBenchmark.java`: Isolated JVM performance test suite for throughput, configuration grids, rule latency, and idempotency.
 6. `benchmarks/*.json`: Raw measured benchmark output datasets for complete auditability.
 
+
+---
+
+## 8. v1.1.0 Additions (Production AWS & Distributed Inference)
+
+Measured on the same laptop (JDK 25, PostgreSQL 18). Raw outputs are in `benchmarks/`.
+
+### Metric 9: Native Isolation Forest Inference (`IsolationForestInferenceBenchmark`)
+
+```powershell
+mvn -f backend/pom.xml test -Dtest=IsolationForestInferenceBenchmark -Djacoco.skip=true
+```
+
+| Measure | Result |
+|---|---|
+| Single-thread latency per prediction | **3.6 µs p50, 6.6 µs p99** (mean 3.8 µs, 200,000 samples after 200,000 warm-up calls) |
+| Multi-thread throughput (20 threads) | **~2.54 million predictions/s** |
+| Agreement with scikit-learn | `score_samples` within 1e-12 on 299 real vectors; identical labels |
+
+### Metric 10: Full Replay with Rules + Model (`benchmarks/replay_ml_benchmark.json`)
+
+`POST /api/admin/replay` over 105,000 transactions on a cloned database (single cold run each):
+
+| Configuration | Alerts | Time |
+|---|---|---|
+| Rules only (`ML_ENABLED=false`) | 4,019 (unchanged from v1.0) | 1,531 ms |
+| Rules + Isolation Forest | 5,457 (1,438 from the model) | 2,314 ms |
+
+The Java replay flagged exactly the 1,438 transactions that scikit-learn's `decision_function < 0`
+flags on the same features.
+
+### Metric 11: Keyset vs Offset Pagination (`benchmarks/alert_feed_pagination_benchmark.py`)
+
+1,000,000 alerts, 50-row pages, median of 7 `EXPLAIN ANALYZE` runs; both strategies use the V6
+index `idx_alerts_feed (created_at DESC, id DESC)`:
+
+| Depth (rows skipped) | OFFSET | Keyset cursor | Buffers touched (OFFSET / keyset) |
+|---|---|---|---|
+| 0 | 0.033 ms | 0.025 ms | 4 / 4 |
+| 10,000 | 1.487 ms | 0.027 ms | 258 / 6 |
+| 100,000 | 12.125 ms | 0.024 ms | 2,378 / 5 |
+| 900,000 | **268.964 ms** | **0.032 ms** | 21,229 / 6 |
+
+For the analyst `OPEN` queue (`idx_alerts_status_feed`), at depth 100,000 OFFSET took 102.976 ms
+and fell back to a sort, while the cursor took 0.022 ms.
+
+### Notes on earlier metrics
+
+- **Metrics 1-4** (throughput, configuration grid, rule latency) were measured on v1.0. Since
+  v1.1, detectors run before the insert and the Isolation Forest adds a fifth detector per
+  transaction. Re-run `IngestionPerformanceBenchmark` before quoting those numbers for v1.1.
+- **Metric 5:** V6 replaces `idx_alerts_status_created` and `idx_alerts_created_at` with
+  `(status, created_at DESC, id DESC)` and `(created_at DESC, id DESC)`, which serve the same
+  queries plus keyset pagination.
+- **Metric 6:** batch idempotency now also holds at row level. Rows are inserted with
+  `INSERT ... ON CONFLICT DO NOTHING`, and redelivering a batch reports every row as
+  `duplicatesSkipped` (`TransactionIdempotencyIntegrationTest`).
+- **Coverage (Metric 7):** v1.1 runs 144 JUnit tests at 86.5% line coverage and 21 pytest tests
+  at 94.2%.
+
+### Additional measured resume bullets
+
+- **Option E (Distributed ML inference):**
+  > *"Served an Isolation Forest natively on every replica of a horizontally scaled Spring Boot service on AWS ECS Fargate, matching scikit-learn to within 1e-12 at 3.6 µs p50 per prediction, with S3-versioned models hot-swapped fleet-wide without redeploys."*
+- **Option F (Index and query design):**
+  > *"Replaced OFFSET pagination with keyset cursors over composite PostgreSQL indexes, cutting deep-page latency on 1M alerts from 269 ms to 0.03 ms."*

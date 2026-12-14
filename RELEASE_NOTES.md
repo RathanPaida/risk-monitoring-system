@@ -1,3 +1,39 @@
+# Release Notes - v1.1.0
+
+**Release Date:** December 14, 2026
+
+### Overview
+v1.1.0 makes the platform deployable to AWS as a horizontally scaled service and moves anomaly
+detection from offline evaluation into online, per-transaction predictions on every replica.
+
+### Highlights
+- **Native distributed inference:** the Isolation Forest is exported to `isolation-forest/v1` and
+  scored in the JVM (3.6 µs p50 per prediction), identical to scikit-learn within 1e-12. It runs
+  as `IsolationForestRule` in both online ingestion and bulk replay.
+- **Model registry:** versioned models in S3; every replica hot-swaps validated models by ETag,
+  and rejected models leave the previous one serving. `GET /api/ml/model` reports
+  per-replica state.
+- **Keyset alert feed:** `GET /api/alerts/feed` with opaque cursors over new composite indexes
+  (V6, built concurrently).
+- **Exactly-once ingestion:** caller transaction ids are preserved and duplicates skipped with
+  `INSERT ... ON CONFLICT DO NOTHING`; duplicate ids on the single endpoint return `409`.
+- **Production hardening:** default AWS credential chain (ECS task role), retries and timeouts,
+  bounded worker queues, paginated S3 listing, DynamoDB TTL, Secrets Manager passwords
+  (enforced in the `prod` profile), request ids, JSON logs, health probes, graceful shutdown.
+- **AWS infrastructure:** CloudFormation for VPC, CloudFront, ALB, ECS Fargate with auto
+  scaling, RDS, S3, DynamoDB, Secrets Manager and CloudWatch alarms; `infra/deploy.py` for
+  build, deploy, smoke test and teardown; a GitHub OIDC deploy workflow.
+- **Platform:** Spring Boot 3.5.16, Java 21, AWS SDK 2.60, Flyway 11.
+
+### Upgrade notes
+- Migration `V6` drops two V5 indexes it supersedes.
+- `aws.access-key-id`/`secret-access-key` no longer default to `test`. Set
+  `AWS_ACCESS_KEY_ID`/`AWS_SECRET_ACCESS_KEY` or `AWS_ENDPOINT` for LocalStack.
+- Detectors now evaluate history excluding the incoming transaction, matching replay and training.
+- 500 responses no longer include exception messages; quote the returned `requestId` instead.
+
+---
+
 # Release Notes - v1.0.0
 
 ## Transaction Risk Monitoring & Alerting System
