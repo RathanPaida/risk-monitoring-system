@@ -110,6 +110,23 @@ def wait_for_stack(cfn, stack: str, since: datetime) -> str:
         time.sleep(15)
 
 
+def print_service_diagnostics(env: Environment) -> None:
+    """Why tasks stopped and their latest error logs, so a failed rollout is debuggable."""
+    cluster, service = f"{env.name}-cluster", f"{env.name}-api"
+    ecs, logs = env.client("ecs"), env.client("logs")
+    try:
+        arns = ecs.list_tasks(cluster=cluster, serviceName=service, desiredStatus="STOPPED")["taskArns"][:5]
+        for task in ecs.describe_tasks(cluster=cluster, tasks=arns)["tasks"] if arns else []:
+            reasons = [c.get("reason") for c in task.get("containers", []) if c.get("reason")]
+            log(f"  stopped task {task['taskArn'].rsplit('/', 1)[-1]}: {task.get('stoppedReason')} {reasons}")
+        events = logs.filter_log_events(logGroupName=f"/ecs/{env.name}/api", limit=200,
+                                        startTime=int((time.time() - 1800) * 1000))["events"]
+        for e in [e for e in events if '"ERROR"' in e["message"] or "Exception" in e["message"]][-15:]:
+            log("  " + e["message"][:400])
+    except ClientError as e:
+        log(f"  (diagnostics unavailable: {e})")
+
+
 def deploy_stack(env: Environment, stack: str, template: Path, parameters: dict,
                  keep_previous: tuple = (), use_role: bool = False) -> None:
     cfn = env.client("cloudformation")
@@ -149,6 +166,8 @@ def deploy_stack(env: Environment, stack: str, template: Path, parameters: dict,
             raise
     final = wait_for_stack(cfn, stack, since)
     if final not in TERMINAL_OK:
+        if stack == env.app_stack:
+            print_service_diagnostics(env)
         sys.exit(f"Stack {stack} ended in {final}; see the events above")
     log(f"{stack}: {final}")
 
@@ -242,6 +261,11 @@ def cmd_deploy(env: Environment, args, image: str | None = None) -> dict:
     if not exists:
         params["DBEngineVersion"] = resolve_postgres_version(env, args.postgres_major)
         log(f"Using PostgreSQL {params['DBEngineVersion']}")
+        # Create the infrastructure with no tasks first. If the first tasks then fail to start,
+        # only the service update rolls back: the database and logs stay for diagnosis instead
+        # of the whole stack being deleted.
+        deploy_stack(env, env.app_stack, TEMPLATES / "app.yaml", {**params, "DesiredCount": 0},
+                     keep_previous=("ImageUri", "DBEngineVersion"), use_role=True)
     deploy_stack(env, env.app_stack, TEMPLATES / "app.yaml", params,
                  keep_previous=("ImageUri", "DBEngineVersion"), use_role=True)
     outputs = stack_outputs(env, env.app_stack)
@@ -346,9 +370,11 @@ class Http:
         started = time.perf_counter()
         try:
             with urllib.request.urlopen(request, timeout=timeout, context=self.context) as resp:
-                raw, status, resp_headers = resp.read(), resp.status, dict(resp.headers)
+                raw, status, resp_headers = resp.read(), resp.status, resp.headers
         except urllib.error.HTTPError as e:
-            raw, status, resp_headers = e.read(), e.code, dict(e.headers)
+            raw, status, resp_headers = e.read(), e.code, e.headers
+        # Header names are case-insensitive and proxies may change their case
+        resp_headers = {k.lower(): v for k, v in resp_headers.items()}
         elapsed_ms = (time.perf_counter() - started) * 1000
         try:
             payload = json.loads(raw) if raw else None
@@ -459,7 +485,7 @@ def cmd_smoke(env: Environment, args) -> bool:
             pass
         time.sleep(15)
     report.check("HTTPS liveness through CloudFront", status == 200 and body.get("status") == "UP", f"HTTP {status}")
-    report.check("HSTS header added at the edge", "strict-transport-security" in {k.lower() for k in headers})
+    report.check("HSTS header added at the edge", "strict-transport-security" in headers)
     try:
         s, _, _, _ = http.call("GET", "/actuator/health/liveness", base=f"http://{outputs['LoadBalancerDnsName']}", timeout=8)
         report.check("Direct load balancer access blocked", s == 403, f"HTTP {s}")
@@ -574,7 +600,7 @@ def cmd_smoke(env: Environment, args) -> bool:
 
     # 8. Error handling and API docs
     s, h, body, _ = http.call("GET", "/api/alerts/feed?limit=0", auth=manager, headers={"X-Request-Id": f"smoke-{id_base}"})
-    report.check("Validation error carries the request id", s == 400 and h.get("X-Request-Id") == f"smoke-{id_base}"
+    report.check("Validation error carries the request id", s == 400 and h.get("x-request-id") == f"smoke-{id_base}"
                  and isinstance(body, dict) and body.get("requestId") == f"smoke-{id_base}", f"HTTP {s}")
     s, _, _, _ = http.call("GET", "/v3/api-docs")
     report.check("OpenAPI document served", s == 200, f"HTTP {s}")
