@@ -25,6 +25,7 @@ class ModelControllerTest {
     void reportsActiveModel() throws Exception {
         mockMvc.perform(get("/api/ml/model").with(httpBasic("analyst1", "Analyst123!")))
                 .andExpect(status().isOk())
+                .andExpect(jsonPath("$.replica").isNotEmpty())
                 .andExpect(jsonPath("$.enabled").value(true))
                 .andExpect(jsonPath("$.loaded").value(true))
                 .andExpect(jsonPath("$.version").value(startsWith("iforest-")))

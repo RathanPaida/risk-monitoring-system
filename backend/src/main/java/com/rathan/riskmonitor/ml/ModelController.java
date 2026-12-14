@@ -8,6 +8,7 @@ import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.RestController;
 
+import java.lang.management.ManagementFactory;
 import java.time.Instant;
 import java.util.List;
 
@@ -15,6 +16,9 @@ import java.util.List;
 @RequestMapping("/api/ml")
 @Tag(name = "Machine Learning", description = "Online anomaly model serving")
 public class ModelController {
+
+    /** Identifies the replica answering, e.g. "1@ip-10-40-3-21", so rollouts can be verified per task. */
+    private static final String REPLICA = ManagementFactory.getRuntimeMXBean().getName();
 
     private final ModelRegistry modelRegistry;
     private final MlProperties properties;
@@ -24,7 +28,7 @@ public class ModelController {
         this.properties = properties;
     }
 
-    public record ModelInfo(boolean enabled, boolean loaded, String version, String source, String revision,
+    public record ModelInfo(String replica, boolean enabled, boolean loaded, String version, String source, String revision,
                             Instant activatedAt, Integer trees, Integer maxSamples, List<String> features,
                             double decisionThreshold, double highSeverityDecision) {
     }
@@ -35,11 +39,11 @@ public class ModelController {
             description = "Useful to confirm every replica converged on a newly published model.")
     public ResponseEntity<ModelInfo> currentModel() {
         ModelInfo info = modelRegistry.current()
-                .map(active -> new ModelInfo(properties.isEnabled(), true, active.model().getVersion(), active.source(),
+                .map(active -> new ModelInfo(REPLICA, properties.isEnabled(), true, active.model().getVersion(), active.source(),
                         active.revision(), active.activatedAt(), active.model().getTreeCount(),
                         active.model().getMaxSamples(), active.model().getFeatureNames(),
                         properties.getDecisionThreshold(), properties.getHighSeverityDecision()))
-                .orElseGet(() -> new ModelInfo(properties.isEnabled(), false, null, null, null, null, null, null,
+                .orElseGet(() -> new ModelInfo(REPLICA, properties.isEnabled(), false, null, null, null, null, null, null,
                         TransactionFeatureExtractor.FEATURE_NAMES, properties.getDecisionThreshold(),
                         properties.getHighSeverityDecision()));
         return ResponseEntity.ok(info);

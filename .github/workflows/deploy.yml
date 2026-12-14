@@ -1,0 +1,76 @@
+name: Deploy to AWS
+
+# Manual, keyless deployment: GitHub's OIDC token is exchanged for a short-lived role
+# (infra/cloudformation/github-oidc.yaml). Requires the repository variables
+# AWS_DEPLOY_ROLE_ARN, CFN_EXECUTION_ROLE_ARN and AWS_REGION.
+
+on:
+  workflow_dispatch:
+    inputs:
+      run_smoke_test:
+        description: Run the end-to-end smoke test after deploying
+        type: boolean
+        default: true
+
+permissions:
+  id-token: write
+  contents: read
+
+concurrency:
+  group: deploy-production
+  cancel-in-progress: false
+
+jobs:
+  deploy:
+    name: Build, deploy and verify
+    runs-on: ubuntu-latest
+    environment: production
+    if: vars.AWS_DEPLOY_ROLE_ARN != ''
+    env:
+      AWS_REGION: ${{ vars.AWS_REGION }}
+      CFN_EXECUTION_ROLE_ARN: ${{ vars.CFN_EXECUTION_ROLE_ARN }}
+
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@v4
+
+      - name: Set up JDK 21
+        uses: actions/setup-java@v4
+        with:
+          java-version: '21'
+          distribution: 'temurin'
+          cache: 'maven'
+
+      - name: Set up Python 3.11
+        uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+
+      - name: Install deployment tooling
+        run: pip install boto3
+
+      - name: Assume deploy role via OIDC
+        uses: aws-actions/configure-aws-credentials@v4
+        with:
+          role-to-assume: ${{ vars.AWS_DEPLOY_ROLE_ARN }}
+          aws-region: ${{ vars.AWS_REGION }}
+          role-session-name: github-deploy-${{ github.run_id }}
+
+      - name: Build and push image (Jib)
+        id: build
+        run: echo "image=$(python infra/deploy.py build | tail -n 1)" >> "$GITHUB_OUTPUT"
+
+      - name: Deploy application stack
+        run: python infra/deploy.py deploy --image-uri "${{ steps.build.outputs.image }}"
+
+      - name: Smoke test
+        if: inputs.run_smoke_test
+        run: python infra/deploy.py smoke
+
+      - name: Upload smoke results
+        if: always() && inputs.run_smoke_test
+        uses: actions/upload-artifact@v4
+        with:
+          name: smoke-results
+          path: infra/smoke-results.json
+          if-no-files-found: ignore

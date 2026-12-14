@@ -72,3 +72,6 @@ Desktop.ini
 .vscode/
 *.ipr
 *.iws
+
+# Local smoke-test output from infra/deploy.py
+infra/smoke-results.json
