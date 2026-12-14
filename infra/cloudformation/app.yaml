@@ -20,8 +20,8 @@ Parameters:
   DesiredCount:
     Type: Number
     Default: 2
-    MinValue: 1
-    Description: Tasks to run; two spread across AZs for availability.
+    MinValue: 0
+    Description: Tasks to run; two spread across AZs for availability (0 only while bootstrapping).
   MaxCount:
     Type: Number
     Default: 6
