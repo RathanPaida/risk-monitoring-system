@@ -81,9 +81,9 @@ class AlertServiceUnitTest {
         when(userRepository.findByUsername("analyst1")).thenReturn(Optional.of(analystUser));
         when(alertRepository.save(any(Alert.class))).thenAnswer(inv -> inv.getArgument(0));
 
-        Alert claimed = alertService.claimAlert(5L, "analyst1");
-        assertEquals(AlertStatus.IN_REVIEW, claimed.getStatus());
-        assertEquals(analystUser, claimed.getAssignedTo());
+        AlertDto claimed = alertService.claimAlert(5L, "analyst1");
+        assertEquals("IN_REVIEW", claimed.getStatus());
+        assertEquals("analyst1", claimed.getAssignedToUsername());
         verify(auditService).recordAction(eq(alert), eq(AuditAction.CLAIMED), eq("analyst1"), eq("OPEN"), eq("IN_REVIEW"), anyString());
     }
 
@@ -106,8 +106,8 @@ class AlertServiceUnitTest {
         when(alertRepository.findById(5L)).thenReturn(Optional.of(alert));
         when(alertRepository.save(any(Alert.class))).thenAnswer(inv -> inv.getArgument(0));
 
-        Alert escalated = alertService.escalateAlert(5L, "analyst1", "Needs senior review");
-        assertEquals(AlertStatus.ESCALATED, escalated.getStatus());
+        AlertDto escalated = alertService.escalateAlert(5L, "analyst1", "Needs senior review");
+        assertEquals("ESCALATED", escalated.getStatus());
         assertEquals("Needs senior review", escalated.getReason());
         verify(auditService).recordAction(eq(alert), eq(AuditAction.ESCALATED), eq("analyst1"), eq("IN_REVIEW"), eq("ESCALATED"), anyString());
     }
@@ -132,8 +132,8 @@ class AlertServiceUnitTest {
         when(userRepository.findByUsername("analyst1")).thenReturn(Optional.of(analystUser));
         when(alertRepository.save(any(Alert.class))).thenAnswer(inv -> inv.getArgument(0));
 
-        Alert closed = alertService.closeAlert(5L, "analyst1", "FALSE_POSITIVE", "Customer verified");
-        assertEquals(AlertStatus.CLOSED_FALSE_POSITIVE, closed.getStatus());
+        AlertDto closed = alertService.closeAlert(5L, "analyst1", "FALSE_POSITIVE", "Customer verified");
+        assertEquals("CLOSED_FALSE_POSITIVE", closed.getStatus());
     }
 
     @Test
@@ -146,8 +146,8 @@ class AlertServiceUnitTest {
         when(userRepository.findByUsername("manager1")).thenReturn(Optional.of(managerUser));
         when(alertRepository.save(any(Alert.class))).thenAnswer(inv -> inv.getArgument(0));
 
-        Alert closed = alertService.closeAlert(5L, "manager1", "CONFIRMED", "Definite fraud");
-        assertEquals(AlertStatus.CLOSED_CONFIRMED, closed.getStatus());
+        AlertDto closed = alertService.closeAlert(5L, "manager1", "CONFIRMED", "Definite fraud");
+        assertEquals("CLOSED_CONFIRMED", closed.getStatus());
     }
 
     @Test
@@ -181,7 +181,7 @@ class AlertServiceUnitTest {
         when(alertRepository.findById(1L)).thenReturn(Optional.of(alert));
         when(alertRepository.findById(2L)).thenReturn(Optional.empty());
 
-        assertEquals(alert, alertService.getAlert(1L));
+        assertEquals(1L, alertService.getAlert(1L).getId());
         assertThrows(ResourceNotFoundException.class, () -> alertService.getAlert(2L));
     }
 
@@ -193,13 +193,13 @@ class AlertServiceUnitTest {
         when(userRepository.findByUsername("manager1")).thenReturn(Optional.of(managerUser));
         when(alertRepository.findAllFiltered(AlertStatus.OPEN, AlertSeverity.HIGH, pageable)).thenReturn(page);
 
-        Page<Alert> mgrResult = alertService.listAlerts(AlertStatus.OPEN, AlertSeverity.HIGH, "manager1", pageable);
+        Page<AlertDto> mgrResult = alertService.listAlerts(AlertStatus.OPEN, AlertSeverity.HIGH, "manager1", pageable);
         assertEquals(1, mgrResult.getTotalElements());
 
         when(userRepository.findByUsername("analyst1")).thenReturn(Optional.of(analystUser));
         when(alertRepository.findForAnalyst(AlertStatus.OPEN, AlertSeverity.HIGH, 1L, pageable)).thenReturn(page);
 
-        Page<Alert> anResult = alertService.listAlerts(AlertStatus.OPEN, AlertSeverity.HIGH, "analyst1", pageable);
+        Page<AlertDto> anResult = alertService.listAlerts(AlertStatus.OPEN, AlertSeverity.HIGH, "analyst1", pageable);
         assertEquals(1, anResult.getTotalElements());
     }
 }

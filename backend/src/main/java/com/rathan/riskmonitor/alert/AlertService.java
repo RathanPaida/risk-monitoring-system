@@ -43,8 +43,12 @@ public class AlertService {
         return saved;
     }
 
+    /*
+     * Workflow and read methods return DTOs built inside the transaction: open-in-view is off,
+     * so lazy associations such as assignedTo cannot be read once the method returns.
+     */
     @Transactional
-    public Alert claimAlert(Long alertId, String username) {
+    public AlertDto claimAlert(Long alertId, String username) {
         Alert alert = findAlertOrThrow(alertId);
         if (alert.getStatus() != AlertStatus.OPEN) {
             throw new ConflictException("Alert " + alertId + " is in status " + alert.getStatus() + " and cannot be claimed (must be OPEN)");
@@ -58,11 +62,11 @@ public class AlertService {
 
         auditService.recordAction(updated, AuditAction.CLAIMED, username, oldStatus, AlertStatus.IN_REVIEW.name(),
                 "Claimed by " + username);
-        return updated;
+        return new AlertDto(updated);
     }
 
     @Transactional
-    public Alert escalateAlert(Long alertId, String username, String reason) {
+    public AlertDto escalateAlert(Long alertId, String username, String reason) {
         Alert alert = findAlertOrThrow(alertId);
         if (alert.getStatus() != AlertStatus.IN_REVIEW) {
             throw new ConflictException("Alert " + alertId + " is in status " + alert.getStatus() + " and cannot be escalated (must be IN_REVIEW)");
@@ -75,11 +79,11 @@ public class AlertService {
 
         auditService.recordAction(updated, AuditAction.ESCALATED, username, oldStatus, AlertStatus.ESCALATED.name(),
                 "Escalated by " + username + ": " + reason);
-        return updated;
+        return new AlertDto(updated);
     }
 
     @Transactional
-    public Alert closeAlert(Long alertId, String username, String outcome, String comment) {
+    public AlertDto closeAlert(Long alertId, String username, String outcome, String comment) {
         Alert alert = findAlertOrThrow(alertId);
         User user = findUserOrThrow(username);
 
@@ -101,22 +105,21 @@ public class AlertService {
 
         String details = "Outcome: " + targetStatus.name() + (comment != null && !comment.isBlank() ? " | " + comment : "");
         auditService.recordAction(updated, AuditAction.CLOSED, username, oldStatus, targetStatus.name(), details);
-        return updated;
+        return new AlertDto(updated);
     }
 
     @Transactional(readOnly = true)
-    public Alert getAlert(Long alertId) {
-        return findAlertOrThrow(alertId);
+    public AlertDto getAlert(Long alertId) {
+        return new AlertDto(findAlertOrThrow(alertId));
     }
 
     @Transactional(readOnly = true)
-    public Page<Alert> listAlerts(AlertStatus status, AlertSeverity severity, String username, Pageable pageable) {
+    public Page<AlertDto> listAlerts(AlertStatus status, AlertSeverity severity, String username, Pageable pageable) {
         User user = findUserOrThrow(username);
-        if (user.getRole() == Role.ROLE_MANAGER) {
-            return alertRepository.findAllFiltered(status, severity, pageable);
-        } else {
-            return alertRepository.findForAnalyst(status, severity, user.getId(), pageable);
-        }
+        Page<Alert> page = user.getRole() == Role.ROLE_MANAGER
+                ? alertRepository.findAllFiltered(status, severity, pageable)
+                : alertRepository.findForAnalyst(status, severity, user.getId(), pageable);
+        return page.map(AlertDto::new);
     }
 
     /**
@@ -124,7 +127,7 @@ public class AlertService {
      * Fetches one extra row to learn whether another page exists without a COUNT query.
      */
     @Transactional(readOnly = true)
-    public CursorPage<Alert> feed(AlertStatus status, AlertSeverity severity, String username, String cursor, int limit) {
+    public CursorPage<AlertDto> feed(AlertStatus status, AlertSeverity severity, String username, String cursor, int limit) {
         if (limit < 1 || limit > MAX_PAGE_SIZE) {
             throw new BadRequestException("limit must be between 1 and " + MAX_PAGE_SIZE);
         }
@@ -145,7 +148,7 @@ public class AlertService {
             Alert last = page.get(page.size() - 1);
             next = new FeedCursor(last.getCreatedAt(), last.getId()).encode();
         }
-        return new CursorPage<>(page, next, hasMore);
+        return new CursorPage<>(page.stream().map(AlertDto::new).toList(), next, hasMore);
     }
 
     private Alert findAlertOrThrow(Long id) {
