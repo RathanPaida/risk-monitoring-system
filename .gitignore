@@ -46,6 +46,8 @@ wheels/
 htmlcov/
 *.joblib
 *.pkl
+# Local model export (the serving copy lives in backend/src/main/resources/ml/)
+ml/isolation_forest.json.gz
 
 # PostgreSQL cluster
 pgdata/
@@ -70,3 +72,6 @@ Desktop.ini
 .vscode/
 *.ipr
 *.iws
+
+# Local smoke-test output from infra/deploy.py
+infra/smoke-results.json

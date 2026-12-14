@@ -2,7 +2,10 @@ package com.rathan.riskmonitor.alert;
 
 import com.rathan.riskmonitor.audit.AuditAction;
 import com.rathan.riskmonitor.audit.AuditService;
+import com.rathan.riskmonitor.common.BadRequestException;
 import com.rathan.riskmonitor.common.ConflictException;
+import com.rathan.riskmonitor.common.CursorPage;
+import com.rathan.riskmonitor.common.FeedCursor;
 import com.rathan.riskmonitor.common.ResourceNotFoundException;
 import com.rathan.riskmonitor.transaction.Transaction;
 import com.rathan.riskmonitor.user.Role;
@@ -14,8 +17,12 @@ import org.springframework.security.access.AccessDeniedException;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
+import java.util.List;
+
 @Service
 public class AlertService {
+
+    public static final int MAX_PAGE_SIZE = 200;
 
     private final AlertRepository alertRepository;
     private final AuditService auditService;
@@ -110,6 +117,35 @@ public class AlertService {
         } else {
             return alertRepository.findForAnalyst(status, severity, user.getId(), pageable);
         }
+    }
+
+    /**
+     * Keyset-paginated feed (newest first) with the same visibility rules as {@link #listAlerts}.
+     * Fetches one extra row to learn whether another page exists without a COUNT query.
+     */
+    @Transactional(readOnly = true)
+    public CursorPage<Alert> feed(AlertStatus status, AlertSeverity severity, String username, String cursor, int limit) {
+        if (limit < 1 || limit > MAX_PAGE_SIZE) {
+            throw new BadRequestException("limit must be between 1 and " + MAX_PAGE_SIZE);
+        }
+        FeedCursor position = FeedCursor.decode(cursor);
+        User user = findUserOrThrow(username);
+        String statusName = status != null ? status.name() : null;
+        String severityName = severity != null ? severity.name() : null;
+
+        List<Alert> rows = user.getRole() == Role.ROLE_MANAGER
+                ? alertRepository.findFeedPage(statusName, severityName, position.createdAt(), position.id(), limit + 1)
+                : alertRepository.findFeedPageForAnalyst(statusName, severityName, user.getId(),
+                        position.createdAt(), position.id(), limit + 1);
+
+        boolean hasMore = rows.size() > limit;
+        List<Alert> page = hasMore ? rows.subList(0, limit) : rows;
+        String next = null;
+        if (hasMore) {
+            Alert last = page.get(page.size() - 1);
+            next = new FeedCursor(last.getCreatedAt(), last.getId()).encode();
+        }
+        return new CursorPage<>(page, next, hasMore);
     }
 
     private Alert findAlertOrThrow(Long id) {

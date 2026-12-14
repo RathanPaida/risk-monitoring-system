@@ -1,0 +1,17 @@
+# Production profile (SPRING_PROFILES_ACTIVE=prod), used by the ECS task definition.
+
+logging:
+  # One JSON object per line (Elastic Common Schema) so CloudWatch Logs Insights can filter on
+  # fields such as requestId, log.level and error.stack_trace
+  structured:
+    format:
+      console: ecs
+
+aws:
+  # Bucket and table are owned by CloudFormation; the task role cannot create them
+  auto-create-resources: false
+
+app:
+  security:
+    # Refuse to start with the publicly documented demo passwords
+    require-custom-passwords: true

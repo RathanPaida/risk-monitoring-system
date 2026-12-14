@@ -3,6 +3,7 @@ package com.rathan.riskmonitor.transaction;
 import com.rathan.riskmonitor.alert.Alert;
 import com.rathan.riskmonitor.alert.AlertSeverity;
 import com.rathan.riskmonitor.alert.AlertStatus;
+import com.rathan.riskmonitor.common.ConflictException;
 import com.rathan.riskmonitor.common.ResourceNotFoundException;
 import com.rathan.riskmonitor.rules.FastReplayContext;
 import com.rathan.riskmonitor.rules.Rule;
@@ -15,8 +16,6 @@ import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
-import java.sql.PreparedStatement;
-import java.sql.Statement;
 import java.sql.Timestamp;
 import java.time.Instant;
 import java.util.*;
@@ -51,33 +50,14 @@ public class TransactionService {
         this.jdbcTemplate = jdbcTemplate;
     }
 
+    /**
+     * Ingests one transaction and evaluates it. A client-supplied id that already exists is
+     * rejected with 409 so callers can safely retry a request without creating duplicates.
+     */
     @Transactional
     public TransactionResponse ingestTransaction(TransactionRequest request) {
-        Account account = accountRepository.findById(request.getAccountId())
-                .orElseThrow(() -> new ResourceNotFoundException("Account not found with id: " + request.getAccountId()));
-        Merchant merchant = merchantRepository.findById(request.getMerchantId())
-                .orElseThrow(() -> new ResourceNotFoundException("Merchant not found with id: " + request.getMerchantId()));
-        Device device = deviceRepository.findById(request.getDeviceId())
-                .orElseThrow(() -> new ResourceNotFoundException("Device not found with id: " + request.getDeviceId()));
-
-        Transaction txn = new Transaction();
-        if (request.getId() != null) {
-            txn.setId(request.getId());
-        }
-        txn.setAccount(account);
-        txn.setMerchant(merchant);
-        txn.setDevice(device);
-        txn.setAmount(request.getAmount());
-        txn.setCurrency(request.getCurrency());
-        txn.setCountry(request.getCountry());
-        txn.setTxnTime(request.getTxnTime());
-        txn.setChannel(request.getChannel());
-        txn.setCreatedAt(Instant.now());
-
-        Transaction saved = transactionRepository.save(txn);
-        List<Alert> alerts = ruleEngine.processTransaction(saved);
-
-        return mapToResponse(saved, alerts);
+        return ingestIfAbsent(request).orElseThrow(() ->
+                new ConflictException("Transaction already exists with id: " + request.getId()));
     }
 
     @Transactional
@@ -92,6 +72,12 @@ public class TransactionService {
         return new BulkTransactionResponse(count, totalAlerts);
     }
 
+    /**
+     * Ingests a batch with exactly-once effect per transaction id. Duplicate detection is a
+     * single atomic {@code INSERT ... ON CONFLICT DO NOTHING}, so two workers racing on the same
+     * records (e.g. after a lease expiry) can never double-insert, and a duplicate does not
+     * abort the surrounding PostgreSQL transaction the way a caught constraint violation would.
+     */
     @Transactional
     public BulkTransactionResponse ingestBatchIdempotent(List<TransactionRequest> requests) {
         if (requests == null || requests.isEmpty()) {
@@ -100,20 +86,79 @@ public class TransactionService {
 
         int processed = 0;
         int alerts = 0;
+        int duplicates = 0;
 
         for (TransactionRequest req : requests) {
-            if (req.getId() != null && transactionRepository.existsById(req.getId())) {
-                continue;
-            }
-            try {
-                TransactionResponse resp = ingestTransaction(req);
-                alerts += resp.getAlertsGenerated();
+            Optional<TransactionResponse> resp = ingestIfAbsent(req);
+            if (resp.isPresent()) {
+                alerts += resp.get().getAlertsGenerated();
                 processed++;
-            } catch (org.springframework.dao.DataIntegrityViolationException ex) {
-                // Idempotently skip duplicate insert if concurrently added
+            } else {
+                duplicates++;
             }
         }
-        return new BulkTransactionResponse(processed, alerts);
+        return new BulkTransactionResponse(processed, alerts, duplicates);
+    }
+
+    private Optional<TransactionResponse> ingestIfAbsent(TransactionRequest request) {
+        // Cheap primary-key probe so redelivered batches skip scoring; the ON CONFLICT insert
+        // below remains the authoritative guard against concurrent writers.
+        if (request.getId() != null && transactionRepository.existsById(request.getId())) {
+            return Optional.empty();
+        }
+
+        Account account = accountRepository.findById(request.getAccountId())
+                .orElseThrow(() -> new ResourceNotFoundException("Account not found with id: " + request.getAccountId()));
+        Merchant merchant = merchantRepository.findById(request.getMerchantId())
+                .orElseThrow(() -> new ResourceNotFoundException("Merchant not found with id: " + request.getMerchantId()));
+        Device device = deviceRepository.findById(request.getDeviceId())
+                .orElseThrow(() -> new ResourceNotFoundException("Device not found with id: " + request.getDeviceId()));
+
+        Transaction txn = new Transaction();
+        txn.setAccount(account);
+        txn.setMerchant(merchant);
+        txn.setDevice(device);
+        txn.setAmount(request.getAmount());
+        txn.setCurrency(request.getCurrency());
+        txn.setCountry(request.getCountry());
+        txn.setTxnTime(request.getTxnTime());
+        txn.setChannel(request.getChannel());
+        txn.setCreatedAt(Instant.now());
+
+        // Detect against history that excludes this transaction (same view as replay and training)
+        List<RuleHit> hits = ruleEngine.evaluate(txn);
+
+        Transaction saved;
+        if (request.getId() != null) {
+            if (!insertIfAbsent(request.getId(), txn)) {
+                return Optional.empty();
+            }
+            txn.setId(request.getId());
+            saved = txn;
+        } else {
+            saved = transactionRepository.save(txn);
+        }
+
+        List<Alert> alerts = ruleEngine.raiseAlerts(saved, hits);
+        return Optional.of(mapToResponse(saved, alerts));
+    }
+
+    private boolean insertIfAbsent(Long id, Transaction txn) {
+        int inserted = jdbcTemplate.update(
+                "INSERT INTO transactions (id, account_id, merchant_id, device_id, amount, currency, country, txn_time, channel, created_at) " +
+                        "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?) ON CONFLICT (id) DO NOTHING",
+                id,
+                txn.getAccount().getId(),
+                txn.getMerchant().getId(),
+                txn.getDevice().getId(),
+                txn.getAmount(),
+                txn.getCurrency(),
+                txn.getCountry(),
+                Timestamp.from(txn.getTxnTime()),
+                txn.getChannel(),
+                Timestamp.from(txn.getCreatedAt())
+        );
+        return inserted == 1;
     }
 
     @Transactional(readOnly = true)

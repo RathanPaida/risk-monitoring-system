@@ -172,5 +172,61 @@ class S3IngestionServiceTest {
         assertThat(list.get(0).getId()).isEqualTo(3001L);
         assertThat(list.get(1).getId()).isEqualTo(3002L);
     }
-}
 
+    @Test
+    void testPollAndIngest_FollowsContinuationTokensAcrossPages() {
+        S3Object first = S3Object.builder().key("incoming/a.csv").eTag("e1").size(10L).build();
+        S3Object second = S3Object.builder().key("incoming/b.csv").eTag("e2").size(10L).build();
+        when(s3Client.listObjectsV2(any(ListObjectsV2Request.class))).thenAnswer(inv -> {
+            ListObjectsV2Request req = inv.getArgument(0);
+            return req.continuationToken() == null
+                    ? ListObjectsV2Response.builder().contents(List.of(first)).isTruncated(true).nextContinuationToken("page-2").build()
+                    : ListObjectsV2Response.builder().contents(List.of(second)).isTruncated(false).build();
+        });
+        // Leases are held elsewhere: we only verify both pages were visited
+        when(deduplicationService.acquireLease(any(), any())).thenReturn(false);
+
+        ingestionService.pollAndIngest();
+
+        verify(deduplicationService).acquireLease(eq("incoming/a.csv:e1"), any());
+        verify(deduplicationService).acquireLease(eq("incoming/b.csv:e2"), any());
+        verify(s3Client, times(2)).listObjectsV2(any(ListObjectsV2Request.class));
+    }
+
+    @Test
+    void testPollAndIngest_StopsClaimingWhenWorkerQueueIsFull() throws Exception {
+        // One worker thread with a queue of two: block the worker, fill the queue, then poll
+        properties.getS3().setWorkerThreads(1);
+        S3IngestionService saturated = new S3IngestionService(s3Client, deduplicationService, transactionService, properties);
+        java.util.concurrent.CountDownLatch release = new java.util.concurrent.CountDownLatch(1);
+        try {
+            for (int i = 0; i < 3; i++) {
+                saturated.getWorkerPool().submit(() -> {
+                    release.await();
+                    return null;
+                });
+            }
+            S3Object obj = S3Object.builder().key("incoming/later.csv").eTag("e9").size(10L).build();
+            when(s3Client.listObjectsV2(any(ListObjectsV2Request.class)))
+                    .thenReturn(ListObjectsV2Response.builder().contents(List.of(obj)).build());
+
+            saturated.pollAndIngest();
+
+            // The batch is left for another replica instead of being claimed and left to expire
+            verify(deduplicationService, never()).acquireLease(any(), any());
+        } finally {
+            release.countDown();
+            saturated.shutdown();
+        }
+    }
+
+    @Test
+    void testInit_WithExternallyManagedResources_DoesNotCreateAnything() {
+        properties.setAutoCreateResources(false);
+
+        ingestionService.init();
+
+        verify(s3Client, never()).headBucket(any(HeadBucketRequest.class));
+        verify(deduplicationService, never()).initTableIfNotExists();
+    }
+}

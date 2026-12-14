@@ -10,6 +10,8 @@ public class ErrorResponse {
     private String message;
     private String path;
     private List<String> details;
+    /** Matches the X-Request-Id response header and the requestId field in the service logs. */
+    private String requestId = RequestIdFilter.currentRequestId();
 
     public ErrorResponse() {
         this.timestamp = Instant.now();
@@ -70,6 +72,14 @@ public class ErrorResponse {
 
     public void setPath(String path) {
         this.path = path;
+    }
+
+    public String getRequestId() {
+        return requestId;
+    }
+
+    public void setRequestId(String requestId) {
+        this.requestId = requestId;
     }
 
     public List<String> getDetails() {

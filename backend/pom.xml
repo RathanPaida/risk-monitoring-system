@@ -7,22 +7,21 @@
     <parent>
         <groupId>org.springframework.boot</groupId>
         <artifactId>spring-boot-starter-parent</artifactId>
-        <version>3.2.5</version>
+        <version>3.5.16</version>
         <relativePath/>
     </parent>
 
     <groupId>com.rathan</groupId>
     <artifactId>riskmonitor</artifactId>
-    <version>1.0.0</version>
+    <version>1.1.0</version>
     <name>riskmonitor</name>
     <description>Transaction Risk Monitoring &amp; Alerting System</description>
 
     <properties>
-        <java.version>17</java.version>
-        <springdoc.version>2.5.0</springdoc.version>
-        <testcontainers.version>1.19.7</testcontainers.version>
-        <jacoco.version>0.8.11</jacoco.version>
-        <aws.sdk.version>2.25.35</aws.sdk.version>
+        <java.version>21</java.version>
+        <springdoc.version>2.8.17</springdoc.version>
+        <jacoco.version>0.8.16</jacoco.version>
+        <aws.sdk.version>2.60.4</aws.sdk.version>
     </properties>
 
     <dependencyManagement>
@@ -67,13 +66,12 @@
             <scope>runtime</scope>
         </dependency>
         <dependency>
-            <groupId>com.h2database</groupId>
-            <artifactId>h2</artifactId>
-            <scope>test</scope>
+            <groupId>org.flywaydb</groupId>
+            <artifactId>flyway-core</artifactId>
         </dependency>
         <dependency>
             <groupId>org.flywaydb</groupId>
-            <artifactId>flyway-core</artifactId>
+            <artifactId>flyway-database-postgresql</artifactId>
         </dependency>
 
         <!-- OpenAPI / Swagger UI -->
@@ -104,19 +102,55 @@
             <artifactId>spring-security-test</artifactId>
             <scope>test</scope>
         </dependency>
-        <dependency>
-            <groupId>org.testcontainers</groupId>
-            <artifactId>junit-jupiter</artifactId>
-            <version>${testcontainers.version}</version>
-            <scope>test</scope>
-        </dependency>
-        <dependency>
-            <groupId>org.testcontainers</groupId>
-            <artifactId>postgresql</artifactId>
-            <version>${testcontainers.version}</version>
-            <scope>test</scope>
-        </dependency>
     </dependencies>
+
+    <profiles>
+        <!--
+          Daemonless image build: mvn -Pjib -DskipTests package jib:build -Dimage=<registry>/<repo>:<tag>
+          Registry credentials are read from JIB_REGISTRY_USERNAME / JIB_REGISTRY_PASSWORD so they never
+          appear on a command line (infra/deploy.py sets them from an ECR authorization token).
+        -->
+        <profile>
+            <id>jib</id>
+            <build>
+                <plugins>
+                    <plugin>
+                        <groupId>com.google.cloud.tools</groupId>
+                        <artifactId>jib-maven-plugin</artifactId>
+                        <version>3.5.4</version>
+                        <configuration>
+                            <from>
+                                <image>public.ecr.aws/docker/library/eclipse-temurin:21-jre-alpine</image>
+                                <platforms>
+                                    <platform>
+                                        <architecture>amd64</architecture>
+                                        <os>linux</os>
+                                    </platform>
+                                </platforms>
+                            </from>
+                            <to>
+                                <auth>
+                                    <username>${env.JIB_REGISTRY_USERNAME}</username>
+                                    <password>${env.JIB_REGISTRY_PASSWORD}</password>
+                                </auth>
+                            </to>
+                            <container>
+                                <user>1000:1000</user>
+                                <ports>
+                                    <port>8080</port>
+                                </ports>
+                                <jvmFlags>
+                                    <jvmFlag>-XX:MaxRAMPercentage=75</jvmFlag>
+                                    <jvmFlag>-XX:+ExitOnOutOfMemoryError</jvmFlag>
+                                </jvmFlags>
+                                <creationTime>USE_CURRENT_TIMESTAMP</creationTime>
+                            </container>
+                        </configuration>
+                    </plugin>
+                </plugins>
+            </build>
+        </profile>
+    </profiles>
 
     <build>
         <plugins>

@@ -8,7 +8,7 @@ on:
 
 jobs:
   backend:
-    name: Backend (Java 17 & Spring Boot)
+    name: Backend (Java 21 & Spring Boot)
     runs-on: ubuntu-latest
 
     services:
@@ -30,10 +30,10 @@ jobs:
       - name: Check out repository
         uses: actions/checkout@v4
 
-      - name: Set up JDK 17
+      - name: Set up JDK 21
         uses: actions/setup-java@v4
         with:
-          java-version: '17'
+          java-version: '21'
           distribution: 'temurin'
           cache: 'maven'
 
@@ -78,10 +78,32 @@ jobs:
         run: |
           pytest ml/tests/ --cov=ml --cov-fail-under=80 --cov-report=term-missing
 
+  infrastructure:
+    name: Infrastructure as Code (cfn-lint)
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@v4
+
+      - name: Set up Python 3.11
+        uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+
+      - name: Install linters
+        run: pip install cfn-lint boto3
+
+      - name: Lint CloudFormation templates
+        run: cfn-lint infra/cloudformation/*.yaml
+
+      - name: Check deployment tool
+        run: python -m py_compile infra/deploy.py && python infra/deploy.py --help > /dev/null
+
   docker:
     name: Docker Container Build
     runs-on: ubuntu-latest
-    needs: [backend, ml]
+    needs: [backend, ml, infrastructure]
 
     steps:
       - name: Check out repository

@@ -1,0 +1,51 @@
+AWSTemplateFormatVersion: "2010-09-09"
+Description: >-
+  Risk Monitoring System - container registry (bootstrap stack). Deployed before the
+  application stack so an image exists for the first ECS deployment.
+
+Parameters:
+  EnvironmentName:
+    Type: String
+    Default: riskmonitor
+    AllowedPattern: "^[a-z][a-z0-9-]{2,24}$"
+    Description: Lowercase prefix shared by every resource of this environment.
+
+Resources:
+  Repository:
+    Type: AWS::ECR::Repository
+    Properties:
+      RepositoryName: !Sub "${EnvironmentName}/api"
+      # Immutable tags: a tag always identifies one exact build, so rollbacks are reliable
+      ImageTagMutability: IMMUTABLE
+      ImageScanningConfiguration:
+        ScanOnPush: true
+      EncryptionConfiguration:
+        EncryptionType: AES256
+      EmptyOnDelete: true
+      LifecyclePolicy:
+        LifecyclePolicyText: |
+          {
+            "rules": [
+              {
+                "rulePriority": 1,
+                "description": "Keep the 15 most recent images",
+                "selection": {
+                  "tagStatus": "any",
+                  "countType": "imageCountMoreThan",
+                  "countNumber": 15
+                },
+                "action": { "type": "expire" }
+              }
+            ]
+          }
+      Tags:
+        - Key: Project
+          Value: !Ref EnvironmentName
+
+Outputs:
+  RepositoryUri:
+    Value: !GetAtt Repository.RepositoryUri
+    Export:
+      Name: !Sub "${EnvironmentName}-repository-uri"
+  RepositoryName:
+    Value: !Ref Repository

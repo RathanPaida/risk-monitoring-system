@@ -9,8 +9,10 @@ public class AwsProperties {
 
     private String region = "us-east-1";
     private String endpoint = "";
-    private String accessKeyId = "test";
-    private String secretAccessKey = "test";
+    private String accessKeyId = "";
+    private String secretAccessKey = "";
+    /** Create the bucket and table on startup (local/LocalStack only; in AWS they are owned by CloudFormation). */
+    private boolean autoCreateResources = true;
     private S3 s3 = new S3();
     private DynamoDb dynamodb = new DynamoDb();
 
@@ -84,6 +86,16 @@ public class AwsProperties {
         private boolean enabled = true;
         private String tableName = "ingestion_jobs";
         private int leaseDurationSeconds = 300;
+        /** Finished job records expire through DynamoDB TTL after this many days. */
+        private int recordTtlDays = 30;
+
+        public int getRecordTtlDays() {
+            return recordTtlDays;
+        }
+
+        public void setRecordTtlDays(int recordTtlDays) {
+            this.recordTtlDays = recordTtlDays;
+        }
 
         public boolean isEnabled() {
             return enabled;
@@ -140,6 +152,14 @@ public class AwsProperties {
 
     public void setSecretAccessKey(String secretAccessKey) {
         this.secretAccessKey = secretAccessKey;
+    }
+
+    public boolean isAutoCreateResources() {
+        return autoCreateResources;
+    }
+
+    public void setAutoCreateResources(boolean autoCreateResources) {
+        this.autoCreateResources = autoCreateResources;
     }
 
     public S3 getS3() {

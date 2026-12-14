@@ -56,6 +56,9 @@ class DynamoDbDeduplicationServiceTest {
         deduplicationService.initTableIfNotExists();
 
         verify(dynamoDbClient).createTable(any(CreateTableRequest.class));
+        verify(dynamoDbClient).updateTimeToLive(argThat((UpdateTimeToLiveRequest req) ->
+                req.timeToLiveSpecification().attributeName().equals(DynamoDbDeduplicationService.TTL_ATTRIBUTE) &&
+                req.timeToLiveSpecification().enabled()));
     }
 
     @Test
@@ -108,7 +111,9 @@ class DynamoDbDeduplicationServiceTest {
                 req.key().get("batch_key").s().equals("batch-1") &&
                 req.expressionAttributeValues().get(":done").s().equals("DONE") &&
                 req.expressionAttributeValues().get(":rec_cnt").n().equals("100") &&
-                req.expressionAttributeValues().get(":alt_cnt").n().equals("5")
+                req.expressionAttributeValues().get(":alt_cnt").n().equals("5") &&
+                req.expressionAttributeNames().get("#ttl").equals(DynamoDbDeduplicationService.TTL_ATTRIBUTE) &&
+                Long.parseLong(req.expressionAttributeValues().get(":ttl").n()) > java.time.Instant.now().getEpochSecond()
         ));
     }
 

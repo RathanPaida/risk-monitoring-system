@@ -110,9 +110,12 @@ class TransactionServiceTest {
 
         when(transactionRepository.save(any(Transaction.class))).thenReturn(savedTxn);
 
+        RuleHit hit = new RuleHit("VelocityRule", AlertSeverity.HIGH, "burst");
+        when(ruleEngine.evaluate(any(Transaction.class))).thenReturn(List.of(hit));
+
         Alert alert = new Alert();
         alert.setRuleName("VelocityRule");
-        when(ruleEngine.processTransaction(savedTxn)).thenReturn(List.of(alert));
+        when(ruleEngine.raiseAlerts(savedTxn, List.of(hit))).thenReturn(List.of(alert));
 
         TransactionResponse response = transactionService.ingestTransaction(request);
 
@@ -213,7 +216,6 @@ class TransactionServiceTest {
         savedTxn.setCreatedAt(Instant.now());
 
         when(transactionRepository.save(any(Transaction.class))).thenReturn(savedTxn);
-        when(ruleEngine.processTransaction(any())).thenReturn(List.of());
 
         BulkTransactionResponse bulkResp = transactionService.ingestBulk(List.of(req));
         assertEquals(1, bulkResp.getIngestedCount());

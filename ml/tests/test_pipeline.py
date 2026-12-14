@@ -21,15 +21,19 @@ def test_train_model_small(tmp_path):
     )
 
     model_path = tmp_path / "isolation_forest.joblib"
+    export_path = tmp_path / "isolation_forest.json.gz"
     result = train_model(
         data_dir=str(data_dir),
         model_output_path=str(model_path),
+        export_path=str(export_path),
         train_ratio=0.7,
         contamination=0.02
     )
 
     assert result["model"] is not None
     assert model_path.exists()
+    assert export_path.exists()
+    assert result["model_version"].startswith("iforest-")
     assert len(result["test_txn_ids"]) > 0
 
 def test_load_table_dry_run(tmp_path):
@@ -67,6 +71,7 @@ def test_run_evaluation_mocked(tmp_path):
     train_model(
         data_dir=str(data_dir),
         model_output_path=str(model_path),
+        export_path=str(tmp_path / "model.json.gz"),
         train_ratio=0.7,
         contamination=0.02
     )

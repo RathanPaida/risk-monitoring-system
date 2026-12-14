@@ -1,4 +1,4 @@
-version: '3.8'
+# Local stack: PostgreSQL, LocalStack (S3 + DynamoDB) and the API. Run: docker compose up -d --build
 
 services:
   postgres:
@@ -20,7 +20,8 @@ services:
       retries: 5
 
   localstack:
-    image: localstack/localstack:latest
+    # Pinned for reproducible local runs
+    image: localstack/localstack:3.8
     container_name: riskmonitor-localstack
     restart: unless-stopped
     ports:
@@ -49,12 +50,21 @@ services:
       AWS_ACCESS_KEY_ID: test
       AWS_SECRET_ACCESS_KEY: test
       AWS_S3_BUCKET: risk-monitoring-bucket
+      AWS_AUTO_CREATE_RESOURCES: "true"
       SERVER_PORT: 8080
     ports:
       - "8080:8080"
     depends_on:
       postgres:
         condition: service_healthy
+      localstack:
+        condition: service_started
+    healthcheck:
+      test: ["CMD-SHELL", "wget -qO- http://127.0.0.1:8080/actuator/health/liveness || exit 1"]
+      interval: 15s
+      timeout: 3s
+      retries: 5
+      start_period: 90s
 
 volumes:
   postgres_data:
