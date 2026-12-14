@@ -74,6 +74,8 @@ app:
     analyst-password: ${APP_ANALYST_PASSWORD:}
     manager-password: ${APP_MANAGER_PASSWORD:}
     require-custom-passwords: ${APP_REQUIRE_CUSTOM_PASSWORDS:false}
+    # Shared secret CloudFront adds to origin requests; when set, requests without it get 403
+    origin-verify-token: ${APP_ORIGIN_VERIFY_TOKEN:}
 
 # Fraud Rule Engine Configuration
 rules:

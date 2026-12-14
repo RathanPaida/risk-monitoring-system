@@ -29,6 +29,8 @@ jobs:
     env:
       AWS_REGION: ${{ vars.AWS_REGION }}
       CFN_EXECUTION_ROLE_ARN: ${{ vars.CFN_EXECUTION_ROLE_ARN }}
+      # free (default) or production; see docs/deployment.md
+      RISKMONITOR_TIER: ${{ vars.RISKMONITOR_TIER || 'free' }}
 
     steps:
       - name: Check out repository

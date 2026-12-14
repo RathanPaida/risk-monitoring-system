@@ -536,6 +536,7 @@ Resources:
                   - !GetAtt Database.MasterUserSecret.SecretArn
                   - !Ref AnalystPasswordSecret
                   - !Ref ManagerPasswordSecret
+                  - !Ref OriginVerifySecret
 
   TaskRole:
     Type: AWS::IAM::Role
@@ -632,6 +633,9 @@ Resources:
               ValueFrom: !Ref AnalystPasswordSecret
             - Name: APP_MANAGER_PASSWORD
               ValueFrom: !Ref ManagerPasswordSecret
+            # Defense in depth: the app also rejects requests that bypassed CloudFront
+            - Name: APP_ORIGIN_VERIFY_TOKEN
+              ValueFrom: !Ref OriginVerifySecret
           HealthCheck:
             Command: ["CMD-SHELL", "wget -qO- http://127.0.0.1:8080/actuator/health/liveness || exit 1"]
             Interval: 15
@@ -804,6 +808,8 @@ Resources:
       AlarmActions: [!Ref AlarmTopic]
 
 Outputs:
+  Tier:
+    Value: production
   ApiUrl:
     Description: Public HTTPS endpoint (CloudFront)
     Value: !Sub "https://${Distribution.DomainName}"
