@@ -7,6 +7,8 @@ import org.springframework.data.jpa.repository.Query;
 import org.springframework.data.repository.query.Param;
 import org.springframework.stereotype.Repository;
 
+import java.time.Instant;
+import java.util.List;
 import java.util.Optional;
 
 @Repository
@@ -30,6 +32,44 @@ public interface AlertRepository extends JpaRepository<Alert, Long> {
             @Param("severity") AlertSeverity severity,
             @Param("userId") Long userId,
             Pageable pageable
+    );
+
+    /**
+     * Keyset page of the alert feed, newest first. The row-value comparison lets PostgreSQL
+     * seek directly into idx_alerts_feed / idx_alerts_status_feed instead of scanning and
+     * discarding OFFSET rows, so page N costs the same as page 1.
+     */
+    @Query(nativeQuery = true, value =
+            "SELECT * FROM alerts a " +
+            "WHERE (CAST(:status AS VARCHAR) IS NULL OR a.status = CAST(:status AS VARCHAR)) " +
+            "AND (CAST(:severity AS VARCHAR) IS NULL OR a.severity = CAST(:severity AS VARCHAR)) " +
+            "AND (a.created_at, a.id) < (:cursorTime, :cursorId) " +
+            "ORDER BY a.created_at DESC, a.id DESC " +
+            "LIMIT :limit")
+    List<Alert> findFeedPage(
+            @Param("status") String status,
+            @Param("severity") String severity,
+            @Param("cursorTime") Instant cursorTime,
+            @Param("cursorId") long cursorId,
+            @Param("limit") int limit
+    );
+
+    /** Same as {@link #findFeedPage} restricted to what an analyst may see. */
+    @Query(nativeQuery = true, value =
+            "SELECT * FROM alerts a " +
+            "WHERE (CAST(:status AS VARCHAR) IS NULL OR a.status = CAST(:status AS VARCHAR)) " +
+            "AND (CAST(:severity AS VARCHAR) IS NULL OR a.severity = CAST(:severity AS VARCHAR)) " +
+            "AND (a.assigned_to = :userId OR (a.status = 'OPEN' AND a.assigned_to IS NULL)) " +
+            "AND (a.created_at, a.id) < (:cursorTime, :cursorId) " +
+            "ORDER BY a.created_at DESC, a.id DESC " +
+            "LIMIT :limit")
+    List<Alert> findFeedPageForAnalyst(
+            @Param("status") String status,
+            @Param("severity") String severity,
+            @Param("userId") Long userId,
+            @Param("cursorTime") Instant cursorTime,
+            @Param("cursorId") long cursorId,
+            @Param("limit") int limit
     );
 
     Optional<Alert> findByTransaction_IdAndRuleName(Long txnId, String ruleName);

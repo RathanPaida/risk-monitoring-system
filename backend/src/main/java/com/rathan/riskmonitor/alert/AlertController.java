@@ -1,5 +1,7 @@
 package com.rathan.riskmonitor.alert;
 
+import com.rathan.riskmonitor.common.BadRequestException;
+import com.rathan.riskmonitor.common.CursorPage;
 import io.swagger.v3.oas.annotations.Operation;
 import io.swagger.v3.oas.annotations.tags.Tag;
 import jakarta.validation.Valid;
@@ -34,10 +36,30 @@ public class AlertController {
             @RequestParam(defaultValue = "20") int size,
             @AuthenticationPrincipal UserDetails userDetails
     ) {
-        Pageable pageable = PageRequest.of(page, size, Sort.by(Sort.Direction.DESC, "createdAt"));
+        if (page < 0 || size < 1 || size > AlertService.MAX_PAGE_SIZE) {
+            throw new BadRequestException("page must be >= 0 and size between 1 and " + AlertService.MAX_PAGE_SIZE);
+        }
+        Pageable pageable = PageRequest.of(page, size, Sort.by(Sort.Direction.DESC, "createdAt").and(Sort.by(Sort.Direction.DESC, "id")));
         Page<AlertDto> alerts = alertService.listAlerts(status, severity, userDetails.getUsername(), pageable)
                 .map(AlertDto::new);
         return ResponseEntity.ok(alerts);
+    }
+
+    @GetMapping("/feed")
+    @PreAuthorize("hasAnyRole('ANALYST', 'MANAGER')")
+    @Operation(summary = "Stream alerts newest-first with cursor (keyset) pagination",
+            description = "Pass nextCursor from the previous response to continue. Unlike offset paging, each page "
+                    + "is an index seek, so deep pages are as fast as the first and new alerts never shift results.")
+    public ResponseEntity<CursorPage<AlertDto>> alertFeed(
+            @RequestParam(required = false) AlertStatus status,
+            @RequestParam(required = false) AlertSeverity severity,
+            @RequestParam(required = false) String cursor,
+            @RequestParam(defaultValue = "50") int limit,
+            @AuthenticationPrincipal UserDetails userDetails
+    ) {
+        CursorPage<Alert> page = alertService.feed(status, severity, userDetails.getUsername(), cursor, limit);
+        return ResponseEntity.ok(new CursorPage<>(
+                page.items().stream().map(AlertDto::new).toList(), page.nextCursor(), page.hasMore()));
     }
 
     @GetMapping("/{id}")
