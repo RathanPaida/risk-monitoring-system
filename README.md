@@ -28,6 +28,7 @@ PostgreSQL, S3, DynamoDB), defined entirely in CloudFormation and deployed with 
 | **Exactly-once distributed ingestion** | S3 batches are claimed through DynamoDB conditional-write leases (expired leases reclaimed after crashes), and rows are inserted with `INSERT ... ON CONFLICT DO NOTHING`, so redelivered batches create zero duplicates |
 | **Fault tolerance** | Bounded worker queues (no over-claiming of leases), paginated S3 listing, SDK retries with backoff and jitter plus timeouts, graceful shutdown, ECS circuit-breaker rollback, liveness/readiness probes |
 | **Production AWS deployment** | CloudFormation: 2-AZ VPC, CloudFront TLS, ALB locked to CloudFront, ECS Fargate auto scaling, encrypted RDS with managed credentials, S3 lifecycle tiering, DynamoDB TTL/PITR, Secrets Manager, CloudWatch alarms ([docs/deployment.md](docs/deployment.md)) |
+| **Cost-optimized tier** | Same service on one `t3.micro` ECS host behind CloudFront: ~$28/month vs ~$85, runs on Free plan credits, measured at ~510 MB peak memory through a 105K-transaction replay, with `pause`/`resume` |
 | **Keyless CD** | GitHub Actions assumes a repository-scoped IAM role through OIDC, builds the image daemonlessly with Jib, deploys and runs an end-to-end smoke test |
 | **Security** | Role-based access control (`ANALYST`/`MANAGER`), passwords from Secrets Manager (the prod profile refuses to start with demo credentials), least-privilege task role, no long-lived AWS keys, no internal errors leaked to clients |
 | **Immutable audit log** | A PostgreSQL trigger blocks `UPDATE`/`DELETE` on `audit_log`; every alert transition is recorded |
@@ -125,13 +126,17 @@ the portable `ml/isolation_forest.json.gz`), then `python ml/upload_to_s3.py`. S
 
 ```bash
 pip install boto3
-python infra/deploy.py up --region us-east-1      # ECR → Jib image → CloudFormation → model → smoke test
-python infra/deploy.py destroy --yes              # tear everything down
+python infra/deploy.py up                          # free tier: ECR → Jib image → CloudFormation → model → smoke test
+python infra/deploy.py up --tier production        # highly available Fargate/ALB tier
+python infra/deploy.py pause | resume              # stop compute between demos (free tier)
+python infra/deploy.py destroy --yes               # tear everything down
 ```
 
-No Docker or AWS CLI is needed. The first deployment takes about 15-20 minutes, and the default
-two-task environment costs roughly $85/month. See [docs/deployment.md](docs/deployment.md) for
-topology, CI/CD setup, operations and costs.
+No Docker or AWS CLI is needed. The **free tier** (one `t3.micro` ECS host behind CloudFront,
+RDS `db.t4g.micro`, SSM secrets) costs about $28/month, which a new account's Free plan credits
+cover. The **production tier** (Fargate across two AZs behind an ALB) costs about $85/month.
+Start with [docs/aws-account-setup.md](docs/aws-account-setup.md), then see
+[docs/deployment.md](docs/deployment.md) for topology, CI/CD, operations and costs.
 
 ---
 
@@ -239,7 +244,8 @@ Plots and discussion: [ml/reports/evaluation.md](ml/reports/evaluation.md).
 
 ## Documentation
 
-- [docs/deployment.md](docs/deployment.md): AWS topology, deployment, CI/CD, operations, costs
+- [docs/aws-account-setup.md](docs/aws-account-setup.md): creating a Free plan account and deployment credentials
+- [docs/deployment.md](docs/deployment.md): AWS tiers, topology, deployment, CI/CD, operations, costs
 - [docs/ml-serving.md](docs/ml-serving.md): native inference, parity guarantees, model rollout
 - [docs/api.md](docs/api.md): REST API reference
 - [docs/architecture.md](docs/architecture.md): component design
