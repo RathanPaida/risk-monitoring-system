@@ -1,87 +1,72 @@
 {
+  "volume" : 8000,
+  "repetitions" : 3,
   "grid" : [ {
     "threads" : 1,
     "batchSize" : 100,
-    "durationMs" : 4428,
-    "throughputTxnsSec" : 451.6711833785005
+    "medianThroughput" : 563.3009435290804,
+    "runs" : [ 429.16152566922375, 563.3009435290804, 568.3836589698046 ]
   }, {
     "threads" : 1,
     "batchSize" : 500,
-    "durationMs" : 3925,
-    "throughputTxnsSec" : 509.5541401273885
+    "medianThroughput" : 573.7234652897304,
+    "runs" : [ 527.0786664909738, 573.7234652897304, 582.3263939438056 ]
   }, {
     "threads" : 1,
     "batchSize" : 1000,
-    "durationMs" : 4429,
-    "throughputTxnsSec" : 451.56920298035675
-  }, {
-    "threads" : 1,
-    "batchSize" : 2000,
-    "durationMs" : 4308,
-    "throughputTxnsSec" : 464.2525533890436
+    "medianThroughput" : 560.4988439711343,
+    "runs" : [ 527.2176090681429, 560.4988439711343, 574.5888098829275 ]
   }, {
     "threads" : 2,
     "batchSize" : 100,
-    "durationMs" : 2129,
-    "throughputTxnsSec" : 939.4081728511038
+    "medianThroughput" : 1013.8132049169941,
+    "runs" : [ 995.5201592832254, 1013.8132049169941, 1018.8487009679062 ]
   }, {
     "threads" : 2,
     "batchSize" : 500,
-    "durationMs" : 2602,
-    "throughputTxnsSec" : 768.6395080707148
+    "medianThroughput" : 998.1285090455397,
+    "runs" : [ 1002.0040080160321, 994.9011317000374, 998.1285090455397 ]
   }, {
     "threads" : 2,
     "batchSize" : 1000,
-    "durationMs" : 3161,
-    "throughputTxnsSec" : 632.7111673521038
-  }, {
-    "threads" : 2,
-    "batchSize" : 2000,
-    "durationMs" : 9369,
-    "throughputTxnsSec" : 213.46995410395988
+    "medianThroughput" : 999.7500624843789,
+    "runs" : [ 999.7500624843789, 992.9254064788382, 1004.8988820499937 ]
   }, {
     "threads" : 4,
     "batchSize" : 100,
-    "durationMs" : 1647,
-    "throughputTxnsSec" : 1214.3290831815423
+    "medianThroughput" : 1594.2606616181745,
+    "runs" : [ 1594.2606616181745, 1584.7860538827258, 1637.6663254861821 ]
   }, {
     "threads" : 4,
     "batchSize" : 500,
-    "durationMs" : 1603,
-    "throughputTxnsSec" : 1247.6606363069245
+    "medianThroughput" : 1573.5641227380015,
+    "runs" : [ 1561.8898867629832, 1573.5641227380015, 1602.2431403965552 ]
   }, {
     "threads" : 4,
     "batchSize" : 1000,
-    "durationMs" : 2540,
-    "throughputTxnsSec" : 787.4015748031496
-  }, {
-    "threads" : 4,
-    "batchSize" : 2000,
-    "durationMs" : 3757,
-    "throughputTxnsSec" : 532.3396326856534
+    "medianThroughput" : 1596.8063872255489,
+    "runs" : [ 1596.8063872255489, 1579.466929911155, 1631.6540893330614 ]
   }, {
     "threads" : 8,
     "batchSize" : 100,
-    "durationMs" : 997,
-    "throughputTxnsSec" : 2008.0321285140562
+    "medianThroughput" : 2436.7956137678952,
+    "runs" : [ 2432.350258437215, 2486.7889337892448, 2436.7956137678952 ]
   }, {
     "threads" : 8,
     "batchSize" : 500,
-    "durationMs" : 1086,
-    "throughputTxnsSec" : 1841.6206261510129
+    "medianThroughput" : 2469.898116702686,
+    "runs" : [ 2469.898116702686, 2447.231569287244, 2489.110143123833 ]
   }, {
     "threads" : 8,
     "batchSize" : 1000,
-    "durationMs" : 2148,
-    "throughputTxnsSec" : 931.0986964618249
-  }, {
-    "threads" : 8,
-    "batchSize" : 2000,
-    "durationMs" : 3720,
-    "throughputTxnsSec" : 537.6344086021505
+    "medianThroughput" : 2445.7352491592783,
+    "runs" : [ 2433.830240340736, 2500.0, 2445.7352491592783 ]
   } ],
-  "bestConfig" : "8 threads, batch size 100",
-  "bestThroughput" : 2008.0321285140562,
-  "singleThreadThroughput" : 509.5541401273885,
-  "speedupMultiplier" : 3.9407630522088355
+  "bestThroughputByThreads" : {
+    "1" : 573.7234652897304,
+    "2" : 1013.8132049169941,
+    "4" : 1596.8063872255489,
+    "8" : 2469.898116702686
+  },
+  "speedup8ThreadsVs1" : 4.305032417412781
 }

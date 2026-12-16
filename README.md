@@ -12,9 +12,10 @@
 
 A banking risk platform that ingests high-volume transactions, flags suspicious activity with
 deterministic rules **and** an Isolation Forest model served natively on every API replica,
-and routes alerts through a role-based review workflow backed by an immutable audit trail. It
-runs as a horizontally scaled service on AWS (ECS Fargate behind CloudFront and an ALB, RDS
-PostgreSQL, S3, DynamoDB), defined entirely in CloudFormation and deployed with one command.
+and routes alerts through a role-based review workflow backed by an immutable audit trail. It is
+designed to run as a horizontally scaled service on AWS (ECS Fargate behind CloudFront and an ALB,
+RDS PostgreSQL, S3, DynamoDB). The infrastructure is defined in CloudFormation with a one-command
+deploy script, and the application stack is verified locally with Docker Compose and LocalStack.
 
 ---
 

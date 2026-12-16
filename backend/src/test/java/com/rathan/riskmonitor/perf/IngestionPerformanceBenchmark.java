@@ -3,6 +3,7 @@ package com.rathan.riskmonitor.perf;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.rathan.riskmonitor.alert.AlertRepository;
 import com.rathan.riskmonitor.audit.AuditLogRepository;
+import com.rathan.riskmonitor.ml.IsolationForestRule;
 import com.rathan.riskmonitor.rules.DefaultRuleContext;
 import com.rathan.riskmonitor.rules.Rule;
 import com.rathan.riskmonitor.rules.RuleEngine;
@@ -78,16 +79,26 @@ public class IngestionPerformanceBenchmark {
     @BeforeEach
     @AfterEach
     void cleanupBenchmarkData() {
+        jdbcTemplate.execute("ALTER TABLE audit_log DISABLE TRIGGER trg_audit_log_immutable");
         try {
-            jdbcTemplate.execute("ALTER TABLE audit_log DISABLE TRIGGER trg_audit_log_immutable");
             jdbcTemplate.update("DELETE FROM audit_log WHERE alert_id IN (SELECT id FROM alerts WHERE txn_id >= " + BENCHMARK_START_ID + ")");
+        } finally {
             jdbcTemplate.execute("ALTER TABLE audit_log ENABLE TRIGGER trg_audit_log_immutable");
-            jdbcTemplate.update("DELETE FROM alerts WHERE txn_id >= " + BENCHMARK_START_ID);
-            jdbcTemplate.update("DELETE FROM transactions WHERE id >= " + BENCHMARK_START_ID);
-            jdbcTemplate.execute("ALTER SEQUENCE transactions_id_seq RESTART WITH " + BENCHMARK_START_ID);
-        } catch (Exception e) {
-            // ignore cleanup errors on initial run
         }
+        jdbcTemplate.update("DELETE FROM alerts WHERE txn_id >= " + BENCHMARK_START_ID);
+        jdbcTemplate.update("DELETE FROM transactions WHERE id >= " + BENCHMARK_START_ID);
+        jdbcTemplate.execute("ALTER SEQUENCE transactions_id_seq RESTART WITH " + BENCHMARK_START_ID);
+        // Dead rows from the previous run would otherwise slow the next one down
+        for (String table : List.of("transactions", "alerts", "audit_log")) {
+            jdbcTemplate.execute("VACUUM ANALYZE " + table);
+        }
+    }
+
+    /** True median: the mean of the two middle values when the count is even. */
+    private static double median(List<Double> values) {
+        List<Double> sorted = values.stream().sorted().toList();
+        int mid = sorted.size() / 2;
+        return sorted.size() % 2 == 1 ? sorted.get(mid) : (sorted.get(mid - 1) + sorted.get(mid)) / 2.0;
     }
 
     public List<TransactionRequest> generateDeterministicTransactions(int count, long startId) {
@@ -136,12 +147,8 @@ public class IngestionPerformanceBenchmark {
             futures.add(executor.submit(() -> {
                 int count = 0;
                 for (TransactionRequest req : batch) {
-                    try {
-                        transactionService.ingestTransaction(req);
-                        count++;
-                    } catch (Exception e) {
-                        // ignore duplicate or foreign key errors in benchmark runs
-                    }
+                    transactionService.ingestTransaction(req);
+                    count++;
                 }
                 return count;
             }));
@@ -149,149 +156,151 @@ public class IngestionPerformanceBenchmark {
 
         int totalIngested = 0;
         for (Future<Integer> f : futures) {
-            totalIngested += f.get(300, TimeUnit.SECONDS);
+            totalIngested += f.get(900, TimeUnit.SECONDS);
         }
         long elapsedMs = System.currentTimeMillis() - start;
         executor.shutdown();
+        assertThat(totalIngested).isEqualTo(transactions.size());
 
         double throughput = (totalIngested * 1000.0) / Math.max(1, elapsedMs);
         return throughput;
     }
 
     @Test
-    @DisplayName("METRIC 4: Measure Fraud Rule Latency Distribution (Microseconds / Milliseconds)")
-    void benchmarkRuleEvaluationLatency() {
-        int sampleSize = 1000;
-        List<TransactionRequest> requests = generateDeterministicTransactions(sampleSize, BENCHMARK_START_ID);
-        TransactionTemplate txTemplate = new TransactionTemplate(transactionManager);
+    @DisplayName("METRIC 4: Measure Detector Latency Distribution (live DB lookups)")
+    void benchmarkRuleEvaluationLatency() throws Exception {
+        int warmup = 1000;
+        int samples = 4000;
+        List<TransactionRequest> requests = generateDeterministicTransactions(warmup + samples, BENCHMARK_START_ID);
+        List<Rule> allDetectors = ruleEngine.getRules();
+        List<Rule> rulesOnly = allDetectors.stream().filter(r -> !(r instanceof IsolationForestRule)).toList();
+        assertThat(rulesOnly).hasSize(4);
+        assertThat(allDetectors).hasSize(5);
 
-        txTemplate.execute(status -> {
-            List<Transaction> testTxns = new ArrayList<>();
-            for (TransactionRequest req : requests) {
-                Account acc = accountRepository.findById(req.getAccountId()).orElseThrow();
-                Merchant merch = merchantRepository.findById(req.getMerchantId()).orElseThrow();
-                Device dev = deviceRepository.findById(req.getDeviceId()).orElseThrow();
-                Transaction txn = new Transaction(req.getId(), acc, merch, dev, req.getAmount(), req.getCurrency(), req.getCountry(), req.getTxnTime(), req.getChannel(), Instant.now());
-                testTxns.add(txn);
+        double[] rulesMicros = new double[samples];
+        double[] allMicros = new double[samples];
+        for (int i = 0; i < warmup + samples; i++) {
+            TransactionRequest req = requests.get(i);
+            // Alternate which set goes first: the second one finds the account's pages already cached
+            boolean rulesFirst = i % 2 == 0;
+            double first = timeEvaluation(req, rulesFirst ? rulesOnly : allDetectors);
+            double second = timeEvaluation(req, rulesFirst ? allDetectors : rulesOnly);
+            if (i >= warmup) {
+                rulesMicros[i - warmup] = rulesFirst ? first : second;
+                allMicros[i - warmup] = rulesFirst ? second : first;
             }
+        }
 
-            long[] latenciesNanos = new long[sampleSize];
-            int warmup = 100;
-            List<Rule> rules = ruleEngine.getRules();
+        Map<String, Object> output = new LinkedHashMap<>();
+        output.put("samples", samples);
+        output.put("warmupSamples", warmup);
+        output.put("rulesOnly", summarize("4 rules", rulesMicros));
+        output.put("rulesPlusIsolationForest", summarize("4 rules + Isolation Forest", allMicros));
+        objectMapper.writerWithDefaultPrettyPrinter().writeValue(getBenchmarkOutputFile("rule_latency_benchmark.json"), output);
+    }
 
-            for (int i = 0; i < sampleSize; i++) {
-                Transaction txn = testTxns.get(i);
-                Customer cust = txn.getAccount().getCustomer();
-                DefaultRuleContext ctx = new DefaultRuleContext(transactionRepository, cust);
+    /**
+     * Times only the detectors, in their own short transaction with just this transaction's
+     * entities loaded. Sharing one persistence context across samples would make Hibernate
+     * dirty-check thousands of unrelated entities before every query, which live ingestion never does.
+     */
+    private double timeEvaluation(TransactionRequest req, List<Rule> detectors) {
+        return new TransactionTemplate(transactionManager).execute(status -> {
+            Transaction txn = new Transaction();
+            txn.setAccount(accountRepository.findById(req.getAccountId()).orElseThrow());
+            txn.setMerchant(merchantRepository.findById(req.getMerchantId()).orElseThrow());
+            txn.setDevice(deviceRepository.findById(req.getDeviceId()).orElseThrow());
+            txn.setAmount(req.getAmount());
+            txn.setCurrency(req.getCurrency());
+            txn.setCountry(req.getCountry());
+            txn.setTxnTime(req.getTxnTime());
+            txn.setChannel(req.getChannel());
 
-                long start = System.nanoTime();
-                for (Rule rule : rules) {
-                    rule.evaluate(txn, ctx);
-                }
-                latenciesNanos[i] = System.nanoTime() - start;
+            long start = System.nanoTime();
+            DefaultRuleContext ctx = new DefaultRuleContext(transactionRepository, txn.getAccount().getCustomer());
+            for (Rule detector : detectors) {
+                detector.evaluate(txn, ctx);
             }
-
-            long[] measured = Arrays.copyOfRange(latenciesNanos, warmup, sampleSize);
-            Arrays.sort(measured);
-
-            double meanMicros = Arrays.stream(measured).average().orElse(0) / 1000.0;
-            double p50Micros = measured[(int) (measured.length * 0.50)] / 1000.0;
-            double p95Micros = measured[(int) (measured.length * 0.95)] / 1000.0;
-            double p99Micros = measured[(int) (measured.length * 0.99)] / 1000.0;
-            double minMicros = measured[0] / 1000.0;
-            double maxMicros = measured[measured.length - 1] / 1000.0;
-
-            Map<String, Object> latencyResult = new LinkedHashMap<>();
-            latencyResult.put("samples", measured.length);
-            latencyResult.put("mean_micros", meanMicros);
-            latencyResult.put("p50_micros", p50Micros);
-            latencyResult.put("p95_micros", p95Micros);
-            latencyResult.put("p99_micros", p99Micros);
-            latencyResult.put("min_micros", minMicros);
-            latencyResult.put("max_micros", maxMicros);
-            latencyResult.put("mean_ms", meanMicros / 1000.0);
-            latencyResult.put("p50_ms", p50Micros / 1000.0);
-            latencyResult.put("p95_ms", p95Micros / 1000.0);
-            latencyResult.put("p99_ms", p99Micros / 1000.0);
-
-            try {
-                objectMapper.writerWithDefaultPrettyPrinter().writeValue(getBenchmarkOutputFile("rule_latency_benchmark.json"), latencyResult);
-            } catch (Exception ignored) {}
-
-            System.out.println("================================================================================");
-            System.out.println("METRIC 4: FRAUD RULE EVALUATION LATENCY (" + measured.length + " samples, live DB lookups):");
-            System.out.printf("  Average Latency: %.2f µs (%.3f ms)%n", meanMicros, meanMicros / 1000.0);
-            System.out.printf("  p50 (Median):    %.2f µs (%.3f ms)%n", p50Micros, p50Micros / 1000.0);
-            System.out.printf("  p95:             %.2f µs (%.3f ms)%n", p95Micros, p95Micros / 1000.0);
-            System.out.printf("  p99:             %.2f µs (%.3f ms)%n", p99Micros, p99Micros / 1000.0);
-            System.out.printf("  Range:           %.2f µs - %.2f µs (%.3f - %.3f ms)%n", minMicros, maxMicros, minMicros / 1000.0, maxMicros / 1000.0);
-            System.out.println("================================================================================");
-            return null;
+            return (System.nanoTime() - start) / 1000.0;
         });
+    }
+
+    private Map<String, Object> summarize(String label, double[] micros) {
+        double[] sorted = micros.clone();
+        Arrays.sort(sorted);
+        Map<String, Object> result = new LinkedHashMap<>();
+        result.put("mean_ms", Arrays.stream(sorted).average().orElse(0) / 1000.0);
+        result.put("p50_ms", sorted[(int) (sorted.length * 0.50)] / 1000.0);
+        result.put("p95_ms", sorted[(int) (sorted.length * 0.95)] / 1000.0);
+        result.put("p99_ms", sorted[(int) (sorted.length * 0.99)] / 1000.0);
+        result.put("min_ms", sorted[0] / 1000.0);
+        result.put("max_ms", sorted[sorted.length - 1] / 1000.0);
+        System.out.println("BENCH METRIC 4 [" + label + "] " + result);
+        return result;
     }
 
     @Test
     @DisplayName("METRIC 2 & 3: Ingestion Throughput vs Configuration Grid (Batch Sizes x Thread Counts)")
     void benchmarkConfigurationGrid() throws Exception {
         int[] threadCounts = {1, 2, 4, 8};
-        int[] batchSizes = {100, 500, 1000, 2000};
-        int testVolume = 2000;
+        int[] batchSizes = {100, 500, 1000};
+        int testVolume = 8000; // at least one full partition per thread in every configuration
+        int repetitions = 3;
+        List<TransactionRequest> batch = generateDeterministicTransactions(testVolume, BENCHMARK_START_ID);
 
-        List<Map<String, Object>> gridResults = new ArrayList<>();
-        double singleThreadThroughput = 0.0;
-        double bestThroughput = 0.0;
-        String bestConfig = "";
+        // Without this the configurations measured first would run on a cold JVM and look slower
+        for (int i = 0; i < 3; i++) {
+            cleanupBenchmarkData();
+            runIngestionBatch(batch, 500, 8);
+        }
 
-        System.out.println("================================================================================");
-        System.out.println("METRIC 2: INGESTION THROUGHPUT VS CONFIGURATION (Grid: Threads x Batch Sizes)");
-        System.out.println("================================================================================");
-        System.out.printf("%-10s | %-12s | %-16s | %-14s%n", "Threads", "Batch Size", "Duration (ms)", "Throughput (txns/sec)");
-        System.out.println("--------------------------------------------------------------------------------");
-
+        List<int[]> configs = new ArrayList<>();
         for (int threads : threadCounts) {
             for (int batchSize : batchSizes) {
-                cleanupBenchmarkData();
-                List<TransactionRequest> batch = generateDeterministicTransactions(testVolume, BENCHMARK_START_ID);
-
-                long start = System.currentTimeMillis();
-                double throughput = runIngestionBatch(batch, batchSize, threads);
-                long elapsed = System.currentTimeMillis() - start;
-
-                if (threads == 1 && batchSize == 500) {
-                    singleThreadThroughput = throughput;
-                }
-                if (throughput > bestThroughput) {
-                    bestThroughput = throughput;
-                    bestConfig = threads + " threads, batch size " + batchSize;
-                }
-
-                Map<String, Object> entry = new LinkedHashMap<>();
-                entry.put("threads", threads);
-                entry.put("batchSize", batchSize);
-                entry.put("durationMs", elapsed);
-                entry.put("throughputTxnsSec", throughput);
-                gridResults.add(entry);
-
-                System.out.printf("%-10d | %-12d | %-16d | %-14.2f%n", threads, batchSize, elapsed, throughput);
+                configs.add(new int[]{threads, batchSize});
             }
         }
 
-        double speedup = singleThreadThroughput > 0 ? bestThroughput / singleThreadThroughput : 1.0;
-        System.out.println("--------------------------------------------------------------------------------");
-        System.out.printf("BEST CONFIGURATION: %s (%.2f txns/sec)%n", bestConfig, bestThroughput);
-        System.out.printf("METRIC 3: MULTI-THREADING SPEEDUP MULTIPLIER: %.2fx (Single-Thread %.2f -> Best %.2f txns/sec)%n",
-                speedup, singleThreadThroughput, bestThroughput);
-        System.out.println("================================================================================");
+        Map<String, List<Double>> runs = new LinkedHashMap<>();
+        for (int rep = 0; rep < repetitions; rep++) {
+            List<int[]> order = new ArrayList<>(configs);
+            if (rep % 2 == 1) {
+                Collections.reverse(order);
+            }
+            for (int[] config : order) {
+                cleanupBenchmarkData();
+                double throughput = runIngestionBatch(batch, config[1], config[0]);
+                runs.computeIfAbsent(config[0] + "x" + config[1], k -> new ArrayList<>()).add(throughput);
+                System.out.printf("BENCH METRIC 2 rep %d: %d threads, batch %d -> %.2f txns/sec%n",
+                        rep + 1, config[0], config[1], throughput);
+            }
+        }
+
+        List<Map<String, Object>> gridResults = new ArrayList<>();
+        Map<Integer, Double> bestByThreads = new TreeMap<>();
+        for (int[] config : configs) {
+            List<Double> measured = runs.get(config[0] + "x" + config[1]);
+            double median = median(measured);
+            bestByThreads.merge(config[0], median, Math::max);
+            Map<String, Object> entry = new LinkedHashMap<>();
+            entry.put("threads", config[0]);
+            entry.put("batchSize", config[1]);
+            entry.put("medianThroughput", median);
+            entry.put("runs", measured);
+            gridResults.add(entry);
+            System.out.printf("BENCH METRIC 2 median: %d threads, batch %d -> %.2f txns/sec%n", config[0], config[1], median);
+        }
+
+        double speedup = bestByThreads.get(8) / bestByThreads.get(1);
+        System.out.printf("BENCH METRIC 3: best by threads %s, 8-thread speedup %.2fx%n", bestByThreads, speedup);
 
         Map<String, Object> output = new LinkedHashMap<>();
+        output.put("volume", testVolume);
+        output.put("repetitions", repetitions);
         output.put("grid", gridResults);
-        output.put("bestConfig", bestConfig);
-        output.put("bestThroughput", bestThroughput);
-        output.put("singleThreadThroughput", singleThreadThroughput);
-        output.put("speedupMultiplier", speedup);
-        try {
-            objectMapper.writerWithDefaultPrettyPrinter().writeValue(getBenchmarkOutputFile("config_grid_results.json"), output);
-        } catch (Exception ignored) {}
+        output.put("bestThroughputByThreads", bestByThreads);
+        output.put("speedup8ThreadsVs1", speedup);
+        objectMapper.writerWithDefaultPrettyPrinter().writeValue(getBenchmarkOutputFile("config_grid_results.json"), output);
     }
 
     @Test
@@ -329,7 +338,7 @@ public class IngestionPerformanceBenchmark {
         List<Double> sortedThroughput = new ArrayList<>(throughputs);
         Collections.sort(sortedThroughput);
 
-        double medianThroughput = sortedThroughput.get(sortedThroughput.size() / 2);
+        double medianThroughput = median(throughputs);
         double minThroughput = sortedThroughput.get(0);
         double maxThroughput = sortedThroughput.get(sortedThroughput.size() - 1);
 
@@ -390,7 +399,7 @@ public class IngestionPerformanceBenchmark {
         List<Double> sortedThroughput = new ArrayList<>(throughputs);
         Collections.sort(sortedThroughput);
 
-        double medianThroughput = sortedThroughput.get(sortedThroughput.size() / 2);
+        double medianThroughput = median(throughputs);
         double minThroughput = sortedThroughput.get(0);
         double maxThroughput = sortedThroughput.get(sortedThroughput.size() - 1);
 

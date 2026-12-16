@@ -49,11 +49,11 @@ $env:JAVA_HOME = "C:\Program Files\Java\jdk-25.0.3"
 & "C:\tools\apache-maven-3.9.16\bin\mvn.cmd" -f backend/pom.xml test `
   -Dtest=IngestionPerformanceBenchmark#benchmarkTenKIngestionRuns+benchmarkHundredKIngestionRuns
 
-# 2. Configuration Grid (1, 2, 4, 8 threads x 100, 500, 1000, 2000 batch sizes)
+# 2. Configuration Grid (1, 2, 4, 8 threads x 100, 500, 1000 batch sizes, 3 runs each)
 & "C:\tools\apache-maven-3.9.16\bin\mvn.cmd" -f backend/pom.xml test `
   -Dtest=IngestionPerformanceBenchmark#benchmarkConfigurationGrid
 
-# 3. Fraud Rule Latency Distribution (900 samples with live DB lookups)
+# 3. Detector Latency Distribution (4,000 samples with live DB lookups)
 & "C:\tools\apache-maven-3.9.16\bin\mvn.cmd" -f backend/pom.xml test `
   -Dtest=IngestionPerformanceBenchmark#benchmarkRuleEvaluationLatency
 
@@ -73,95 +73,67 @@ python -c "import pandas as pd; df = pd.read_csv('backend/target/site/jacoco/jac
 
 ## 4. Benchmark Results
 
-### Metric 1: Ingestion Throughput End-to-End (Ingest + Fraud Rules + DB Persist)
+*Metrics 1-4 were re-measured on 16 December 2026 on the v1.1 code, with all five detectors
+(4 rules + Isolation Forest) active and PostgreSQL `fsync` and `synchronous_commit` on. Each
+transaction is scored, inserted and committed individually, together with its alerts and audit
+entries. The benchmark was also corrected, so these figures are not directly comparable with the
+v1.0 ones: it now reports a true median, warms up the JVM before the grid, vacuums between runs
+and fails if any insert fails.*
 
-Each batch size was tested across 5 full runs. In accordance with benchmark methodology, **Run 1 was discarded as JVM warm-up**, and statistics were computed strictly on **Runs 2 through 5**.
+### Metric 1: Ingestion Throughput End-to-End (Ingest + Detection + DB Persist)
 
-#### 10,000 Transactions (10K)
-- **Configuration:** 8 worker threads, batch partition size 500
-- **Run 1 (Warm-up — Discarded):** 14,464 ms | 691.37 txns/sec
-- **Run 2:** 12,783 ms | 782.29 txns/sec
-- **Run 3:** 24,720 ms | 404.55 txns/sec
-- **Run 4:** 5,884 ms | 1,699.81 txns/sec
-- **Run 5:** 5,282 ms | 1,893.22 txns/sec
+8 worker threads, partitions of 500, five runs per volume. Run 1 is discarded as JVM warm-up.
 
-| Metric | Measured Value |
-|---|---|
-| **Median Throughput** | **1,699.81 txns/sec** |
-| **Minimum Throughput** | 404.55 txns/sec |
-| **Maximum Throughput** | 1,893.22 txns/sec |
-| *Earlier Warm-Cache Run* | *Median: 2,617.12 txns/sec (Range: 2,375.86 – 2,632.96 txns/sec)* |
-
-#### 100,000 Transactions (100K)
-- **Configuration:** 8 worker threads, batch partition size 500
-- **Run 1 (Warm-up — Discarded):** 37,216 ms | 2,687.02 txns/sec
-- **Run 2:** 46,845 ms | 2,134.70 txns/sec
-- **Run 3:** 41,556 ms | 2,406.39 txns/sec
-- **Run 4:** 36,742 ms | 2,721.68 txns/sec
-- **Run 5:** 67,115 ms | 1,489.98 txns/sec
-
-| Metric | Measured Value |
-|---|---|
-| **Median Throughput** | **2,406.39 txns/sec** |
-| **Minimum Throughput** | 1,489.98 txns/sec |
-| **Maximum Throughput** | 2,721.68 txns/sec |
-
-*Note on 500K Transactions:* At our measured ingestion rate of ~2,400–2,700 txns/sec, a 500K batch takes ~3.5 minutes per run (18+ minutes for 5 runs), generating 2.5 million rows and over 2 million alerts/audit entries. While technically feasible, it was omitted to prevent local Postgres WAL exhaustion and single-node write saturation. 100K represents the largest fully verified, 5-run reproducible dataset.
+| Volume | Run 1 (discarded) | Run 2 | Run 3 | Run 4 | Run 5 | **Median** | Range |
+|---|---|---|---|---|---|---|---|
+| 10,000 | 1,339/s | 1,987/s | 1,980/s | 1,955/s | 1,979/s | **1,979 txns/sec** | 1,955 - 1,987 |
+| 100,000 | 2,032/s | 2,292/s | 2,186/s | 2,033/s | 2,338/s | **2,239 txns/sec** | 2,033 - 2,338 |
 
 ---
 
 ### Metric 2: Throughput vs. Configuration (Grid Search)
 
-Grid search over 16 combinations of worker threads (1, 2, 4, 8) and batch partition sizes (100, 500, 1000, 2000) on 2,000 transactions:
+8,000 transactions per run, three runs per configuration in alternating order, median reported:
 
-| Worker Threads | Batch Size | Total Duration (ms) | Throughput (txns/sec) |
+| Worker Threads | Batch 100 | Batch 500 | Batch 1000 |
 |:---:|:---:|:---:|:---:|
-| 1 | 100 | 4,428 ms | 451.67 txns/sec |
-| 1 | 500 | 3,925 ms | 509.55 txns/sec |
-| 1 | 1000 | 4,429 ms | 451.57 txns/sec |
-| 1 | 2000 | 4,308 ms | 464.25 txns/sec |
-| 2 | 100 | 2,129 ms | 939.41 txns/sec |
-| 2 | 500 | 2,602 ms | 768.64 txns/sec |
-| 2 | 1000 | 3,161 ms | 632.71 txns/sec |
-| 2 | 2000 | 9,369 ms | 213.47 txns/sec |
-| 4 | 100 | 1,647 ms | 1,214.33 txns/sec |
-| 4 | 500 | 1,603 ms | 1,247.66 txns/sec |
-| 4 | 1000 | 2,540 ms | 787.40 txns/sec |
-| 4 | 2000 | 3,757 ms | 532.34 txns/sec |
-| **8** | **100** | **997 ms** | **2,008.03 txns/sec** |
-| 8 | 500 | 1,086 ms | 1,841.62 txns/sec |
-| 8 | 1000 | 2,148 ms | 931.10 txns/sec |
-| 8 | 2000 | 3,720 ms | 537.63 txns/sec |
+| 1 | 563/s | **574/s** | 561/s |
+| 2 | **1,014/s** | 998/s | 1,000/s |
+| 4 | 1,594/s | 1,574/s | **1,597/s** |
+| 8 | 2,437/s | **2,470/s** | 2,446/s |
 
-- **Best Configuration:** **8 worker threads, batch partition size 100** (**2,008.03 txns/sec**).
-- **Key Insight:** Batch sizes larger than 1,000 increase memory pressure and thread lock contention on the database connection pool, whereas smaller batch partitions (100–500) maximize parallel worker CPU utilization.
+- Throughput depends on the number of threads. Partition size makes almost no difference, because
+  each transaction commits on its own. The v1.0 finding that large batches are slower came from
+  volumes too small to give every thread a partition.
 
 ---
 
-### Metric 3: Multi-Threading Speedup Multiplier
+### Metric 3: Multi-Threading Speedup
 
-Comparing single-threaded baseline performance against the optimal multi-threaded worker pool:
+Best configuration at each thread count:
 
-| Setup | Throughput | Relative Multiplier |
+| Threads | Throughput | Speedup |
 |---|---|---|
-| **Single-Thread Baseline** (1 thread, batch 500) | 509.55 txns/sec | 1.00x |
-| **Best Multi-Thread Configuration** (8 threads, batch 100) | **2,008.03 txns/sec** | **3.94x speedup** |
-| *Warm-Cache Grid Peak* | *1,686.34 txns/sec vs 355.11 txns/sec* | *4.75x speedup* |
+| 1 | 574 txns/sec | 1.00x |
+| 2 | 1,014 txns/sec | 1.77x |
+| 4 | 1,597 txns/sec | 2.78x |
+| 8 | **2,470 txns/sec** | **4.31x** |
 
 ---
 
-### Metric 4: Fraud Rule Evaluation Latency Distribution
+### Metric 4: Detector Latency Distribution
 
-Evaluated across **900 individual transactions** running the 4-rule fraud detection engine against active PostgreSQL account history and device tables:
+4,000 transactions after 1,000 warm-up transactions, including the live PostgreSQL history queries.
+Middle of three runs:
 
-| Statistic | Latency ($\mu s$) | Latency (ms) |
-|---|---|---|
-| **Average (Mean)** | **3,926.19 $\mu s$** | **3.926 ms** |
-| **p50 (Median)** | **3,678.80 $\mu s$** | **3.679 ms** |
-| **p95** | **7,786.90 $\mu s$** | **7.787 ms** |
-| **p99** | **9,464.60 $\mu s$** | **9.465 ms** |
-| **Minimum** | 835.40 $\mu s$ | 0.835 ms |
-| **Maximum** | 14,908.50 $\mu s$ | 14.909 ms |
+| Detectors | p50 | p95 | p99 | Max |
+|---|---|---|---|---|
+| 4 rules | 0.33 ms | 0.66 ms | 0.93 ms | 5.50 ms |
+| **4 rules + Isolation Forest** | **0.87 ms** | **1.45 ms** | **1.91 ms** | 9.14 ms |
+
+The v1.0 figure (3.68 ms p50) is not comparable. That benchmark kept every sample's entities in one
+Hibernate session, which re-checks them before each query; live ingestion uses a short session per
+transaction, and the benchmark now does too. Do not read the difference as a speedup of the code.
 
 ---
 
@@ -238,13 +210,13 @@ To ensure total transparency, the following environmental factors should be cons
 Select from any of these bullet options for your resume. Each bullet contains **only** figures verified in this benchmark:
 
 - **Option A (Ingestion Throughput & Scalability):**
-  > *"Architected multi-threaded batch ingestion pipeline in Spring Boot and PostgreSQL, achieving an end-to-end throughput of ~2,400 txns/sec on 100K transaction batches and a 3.94x concurrency speedup across 8 worker threads."*
+  > *"Built a multi-threaded ingestion pipeline in Spring Boot and PostgreSQL that scores and stores ~2,200 transactions/sec on 100K-transaction runs, scaling 4.3x from 1 to 8 threads."*
 
 - **Option B (Database Profiling & Index Optimization):**
   > *"Profiled PostgreSQL query plans using EXPLAIN ANALYZE on a 105,000-record dataset, designing composite b-tree indexes that accelerated analyst alert triage and merchant lookup queries by 43x to 84x."*
 
-- **Option C (Low-Latency Rule Engine & High Test Coverage):**
-  > *"Implemented 4-rule fraud detection engine executing real-time database lookups with a median latency of 3.68 ms (p99 < 9.5 ms), verified by a 93-test automated test suite maintaining 86.05% JaCoCo line coverage."*
+- **Option C (Low-Latency Detection):**
+  > *"Implemented a fraud detection engine combining 4 rules with an Isolation Forest model, evaluating each transaction against live account history in 0.87 ms median (p99 1.9 ms)."*
 
 - **Option D (Distributed Deduplication & Machine Learning):**
   > *"Engineered distributed batch deduplication using DynamoDB conditional writes (`attribute_not_exists`) guaranteeing 0 duplicates on batch re-runs, and integrated an unsupervised Isolation Forest model operating at a 1.84% false positive rate."*
@@ -310,9 +282,7 @@ and fell back to a sort, while the cursor took 0.022 ms.
 
 ### Notes on earlier metrics
 
-- **Metrics 1-4** (throughput, configuration grid, rule latency) were measured on v1.0. Since
-  v1.1, detectors run before the insert and the Isolation Forest adds a fifth detector per
-  transaction. Re-run `IngestionPerformanceBenchmark` before quoting those numbers for v1.1.
+- **Metrics 1-4** were re-measured on the v1.1 code; section 4 shows the current figures.
 - **Metric 5:** V6 replaces `idx_alerts_status_created` and `idx_alerts_created_at` with
   `(status, created_at DESC, id DESC)` and `(created_at DESC, id DESC)`, which serve the same
   queries plus keyset pagination.
@@ -325,6 +295,6 @@ and fell back to a sort, while the cursor took 0.022 ms.
 ### Additional measured resume bullets
 
 - **Option E (Distributed ML inference):**
-  > *"Served an Isolation Forest natively on every replica of a horizontally scaled Spring Boot service on AWS ECS Fargate, matching scikit-learn to within 1e-12 at 3.6 µs p50 per prediction, with S3-versioned models hot-swapped fleet-wide without redeploys."*
+  > *"Implemented Isolation Forest inference natively in Java, matching scikit-learn to within 1e-12 at 3.6 µs p50 per prediction, with S3-versioned models hot-swapped without restarts."*
 - **Option F (Index and query design):**
   > *"Replaced OFFSET pagination with keyset cursors over composite PostgreSQL indexes, cutting deep-page latency on 1M alerts from 269 ms to 0.03 ms."*
